@@ -86,6 +86,15 @@ const AGENTES_PADRAO: Agente[] = [
     simultaneos: 2,
     limiteSegundos: 600,
   },
+  {
+    id: 'estagiario',
+    nome: 'Estagiário',
+    descricao: 'Responde a equipe no Slack sobre as tarefas da Esteira, em linguagem simples.',
+    modelo: 'codex',
+    esforco: 'low',
+    simultaneos: 2,
+    limiteSegundos: 120,
+  },
 ];
 
 const ESFORCOS: Esforco[] = ['low', 'medium', 'high', 'xhigh', 'max'];

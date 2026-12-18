@@ -8,6 +8,7 @@ Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/
 - **Terminal no navegador:** um shell `bash` no container, pelo menu *Terminal* da interface, com Claude Code, Codex e Gemini CLI.
 - **Contas:** cada pessoa da equipe entra com a própria conta do Claude, do Codex e do Gemini, e escolhe qual está em uso (menu *Contas*).
 - **Agentes especializados:** outros sistemas (o HofOS, por exemplo) chamam `POST /api/v1/agentes/executar`; todos os pedidos usam exclusivamente a assinatura ChatGPT/Codex selecionada em **Contas**, sem fallback para Claude ou API.
+- **Estagiário no Slack:** transforma as mensagens do canal de tickets em tarefas no HofOS e no kanban daqui, e responde a equipe sobre as tarefas em linguagem simples.
 - **Escritório:** o [Habblaud](https://github.com/marmottajr/habblaud) (pixel art, MIT) mostra cada agente trabalhando ao vivo, num endereço próprio com login.
 
 ## Como funciona
@@ -103,6 +104,7 @@ Para outros sistemas usarem a assinatura Codex ativa do servidor. Cada pedido ro
 | `estrategista` | Codex | roteiros, campanhas, newsletter, blog, relatórios | 2 | 10 min |
 | `hofos-ai` | Codex | o chat da equipe no HofOS | 3 | 5 min |
 | `editor-de-video` | Codex | plano de edição e ajustes dos vídeos do editor do HofOS | 2 | 10 min |
+| `estagiario` | Codex | os tickets e as respostas do Estagiário no Slack | 2 | 2 min |
 
 ```sh
 curl -X POST https://claude-server-production-bf2fccdc.up.railway.app/api/v1/agentes/executar \
@@ -126,6 +128,41 @@ curl -X POST https://claude-server-production-bf2fccdc.up.railway.app/api/v1/age
 - **Tokens:** `CLIENT_TOKENS=hofos:<token>,outro:<token>` (24+ caracteres cada). Um token de sistema só chama `/api/v1/agentes/*` — nada de chat, terminal ou arquivos. A senha e o `API_TOKEN` também servem.
 - **Ajustes sem deploy de código:** `AGENTES='{"rapido":{"simultaneos":6}}'` ajusta nome, descrição, vagas e prazo; `AGENTES_CODEX_MODEL` fixa um modelo, e vazio usa o padrão da assinatura. `AGENTES_MAX_SIMULTANEOS` (10) limita o total de Codex rodando.
 - **Painel:** a tela **Agentes** mostra quem está trabalhando, fila, números do dia e se a assinatura Codex está ativa (`GET /api/v1/agentes` devolve o mesmo em JSON). O medidor separado continua representando a assinatura Claude do chat.
+
+## Estagiário (Slack)
+
+Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depois explica as tarefas para qualquer pessoa, sem termos técnicos.
+
+**Tickets** (canais de `ESTAGIARIO_TICKETS`): cada mensagem nova vira
+
+1. uma task na Esteira do HofOS, com o Estagiário como responsável: título, contexto, objetivo, critério de conclusão, área, prioridade, prazo (só se a pessoa disser), o pedido original, o link da conversa e os anexos;
+2. um card no kanban deste servidor, no Backlog. Nenhum agente começa sozinho: uma pessoa arrasta o card;
+3. uma confirmação na thread, com uma pergunta se faltar algo essencial.
+
+O que escreverem na thread vira comentário na task, com autor e anexos (só no HofOS: o webhook do kanban não recebe comentário). Perguntas são respondidas em vez de registradas, e conversa é ignorada.
+
+**Marcar alguém do time também abre ticket:** com `ESTAGIARIO_TIME=developers`, quando alguém marca uma pessoa do grupo `@developers` em qualquer canal em que o Estagiário esteja, ele lê a mensagem e a conversa da thread. Se for um pedido, registra igual ao canal de tickets, dizendo quem foi marcado; se for só conversa, fica em silêncio. Ele só enxerga os canais para os quais foi convidado. Marcar o grupo inteiro fica com a integração do HofOS, que já cria essas tasks; para passar isso a ele, desligue a do HofOS e use `ESTAGIARIO_TIME_GRUPO=on`.
+
+- **Nada se perde:** o ticket vai para `/data/app/tickets` antes de tudo e cada etapa feita fica marcada. Falhou ou reiniciou, ele continua de onde parou (6 tentativas em cerca de 4 horas) sem duplicar a task. Se o modelo estiver fora, o ticket do canal entra do jeito que a pessoa escreveu; a marcação espera ele voltar, porque pode ser só conversa.
+- **Anexos:** o HofOS não recebe arquivo pelo MCP. As cópias ficam em `/data/app/anexos` e abrem por um link impossível de adivinhar, **sem login**: quem tiver o link vê o arquivo.
+- **Não use `@developers` nesse canal:** a integração do próprio HofOS também criaria uma task.
+
+**Perguntas:** ele responde no privado, quando é marcado num canal e, depois disso, na mesma thread (até o próximo deploy). Nos canais de `ESTAGIARIO_CANAIS` lê tudo e responde só o que for para ele. Conhece as tarefas abertas e as entregues nos últimos 7 dias, relidas quando a última leitura passa de 10 minutos. Citar um código (HOF-123) abre a tarefa por dentro, mesmo antiga.
+
+**Limites:** não muda nem conclui tarefa, não marca ninguém e não atende convidados, gente de fora nem canais compartilhados com outra empresa. Tarefas com as etiquetas de `ESTAGIARIO_ETIQUETAS_OCULTAS` (padrão `seguranca`) não entram nas respostas. Como a empresa inteira escreve para ele, ele não usa o agente do chat, que executa comandos: o Codex isolado só escreve o texto, e o servidor faz as chamadas (no HofOS, só buscar, ver, criar e comentar).
+
+**Para ligar:**
+
+1. Faça o deploy. O Slack confere o endereço ao criar o app, e ele já responde sem nenhuma variável.
+2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace.
+3. No HofOS, crie o usuário do Estagiário (*Plataforma › Produto › Esteira › Configuração › Equipe*) nas áreas HOF, INF, GER e MPP. Com o login dele, em *Configurações › Conectores de IA*, crie uma chave **com permissão de escrita**: é ela que o deixa como responsável. Para usar a chave de outra pessoa, ponha o e-mail dele em `ESTAGIARIO_RESPONSAVEL`.
+4. No Railway, defina `SLACK_BOT_TOKEN` (*OAuth & Permissions*), `SLACK_SIGNING_SECRET` (*Basic Information*), `HOFOS_MCP_TOKEN` e `ESTAGIARIO_TICKETS` (o id do canal).
+5. Para o kanban, `ESTAGIARIO_KANBAN_TOKEN` (tela *Integrações*) e `ESTAGIARIO_KANBAN_PROJETO` (o id do projeto que recebe os cards). Sem eles, os tickets vão só para o HofOS.
+6. Convide-o nos canais: `/invite @Estagiário`.
+
+**Resumo do dia (opcional):** `ESTAGIARIO_RESUMO=<id do canal>@09:00` posta um resumo simples em dias úteis. Desligado por padrão.
+
+**API** (com `API_TOKEN` ou login): `GET /api/estagiario` mostra se está ligado, quantos tickets registrou e quando leu as tarefas; `POST /api/estagiario/perguntar` com `{"pergunta": "...", "nome": "...", "email": "..."}` devolve a mesma resposta que sairia no Slack.
 
 ## Escritório (Habblaud)
 

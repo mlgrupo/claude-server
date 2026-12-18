@@ -57,6 +57,33 @@ export const config = {
   /** Tokens de sistemas que só chamam os agentes: "hofos:<token>,outro:<token>". */
   clientTokens: lerTokensDeClientes(env('CLIENT_TOKENS')),
 
+  // Estagiário: registra os tickets do Slack e responde sobre as tarefas. Só liga com as três chaves.
+  estagiarioNome: env('ESTAGIARIO_NOME') ?? 'Estagiário',
+  slackBotToken: env('SLACK_BOT_TOKEN'),
+  slackSigningSecret: env('SLACK_SIGNING_SECRET'),
+  hofosMcpUrl: env('HOFOS_MCP_URL') ?? 'https://reconecta-crm-backend-production.up.railway.app/api/v1/mcp',
+  hofosMcpToken: env('HOFOS_MCP_TOKEN'),
+  /** Canais (ids) em que cada mensagem nova é um ticket. */
+  estagiarioTickets: lista(env('ESTAGIARIO_TICKETS')),
+  /** Grupo do Slack: marcar alguém dele, em qualquer canal com o estagiário, também abre ticket. */
+  estagiarioTime: env('ESTAGIARIO_TIME')?.replace(/^@/, ''),
+  /** "on": marcar o grupo inteiro também. Desligado porque o HofOS já registra essas mensagens. */
+  estagiarioTimeGrupo: env('ESTAGIARIO_TIME_GRUPO') === 'on',
+  /** Responsável pelas tasks criadas: "eu" é o dono da HOFOS_MCP_TOKEN; ou um e-mail da equipe da Esteira. */
+  estagiarioResponsavel: env('ESTAGIARIO_RESPONSAVEL') ?? 'eu',
+  /** Kanban deste servidor: o token da tela Integrações e o projeto que recebe os cards. */
+  estagiarioKanbanUrl: env('ESTAGIARIO_KANBAN_URL') ?? `http://127.0.0.1:${num('PORT', 3000)}/api/webhooks/kanban`,
+  estagiarioKanbanToken: env('ESTAGIARIO_KANBAN_TOKEN'),
+  estagiarioKanbanProjeto: env('ESTAGIARIO_KANBAN_PROJETO'),
+  /** Canais (ids) em que ele responde sem precisar ser marcado. */
+  estagiarioCanais: lista(env('ESTAGIARIO_CANAIS')),
+  /** Resumo em dia útil: "<id do canal>@<HH:MM>", horário de Brasília. Vazio: não posta nada sozinho. */
+  estagiarioResumo: env('ESTAGIARIO_RESUMO'),
+  /** Tarefas com estas etiquetas nunca entram no mapa (falha de segurança aberta, por exemplo). */
+  estagiarioEtiquetasOcultas: lista(env('ESTAGIARIO_ETIQUETAS_OCULTAS') ?? 'seguranca').map((e) => e.toLowerCase()),
+  /** Perguntas por pessoa por hora: a assinatura Codex é a mesma dos pedidos do HofOS. */
+  estagiarioLimiteHora: num('ESTAGIARIO_LIMITE_HORA', 30),
+
   // Escritório (Habblaud): os agentes trabalhando ao vivo, em pixel art.
   escritorio: env('ESCRITORIO') !== 'off',
   escritorioDir: path.resolve(env('ESCRITORIO_DIR') ?? '/opt/habblaud'),
@@ -66,6 +93,10 @@ export const config = {
   /** Endereço público do Habblaud (para o escritório mandar de volta ao login). */
   appUrl: env('APP_URL')?.replace(/\/+$/, '') ?? (env('RAILWAY_PUBLIC_DOMAIN') ? `https://${env('RAILWAY_PUBLIC_DOMAIN')}` : undefined),
 };
+
+function lista(raw: string | undefined): string[] {
+  return (raw ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+}
 
 function lerTokensDeClientes(raw: string | undefined): Map<string, string> {
   const mapa = new Map<string, string>();
@@ -80,7 +111,17 @@ function lerTokensDeClientes(raw: string | undefined): Map<string, string> {
 }
 
 /** Variáveis que só o servidor precisa — inclui a chave legada para nunca vazá-la. */
-export const SERVER_ONLY_SECRETS = ['APP_PASSWORD', 'API_TOKEN', 'SESSION_SECRET', 'CLIENT_TOKENS', 'AGENTES_ANTHROPIC_API_KEY'];
+export const SERVER_ONLY_SECRETS = [
+  'APP_PASSWORD',
+  'API_TOKEN',
+  'SESSION_SECRET',
+  'CLIENT_TOKENS',
+  'AGENTES_ANTHROPIC_API_KEY',
+  'SLACK_BOT_TOKEN',
+  'SLACK_SIGNING_SECRET',
+  'HOFOS_MCP_TOKEN',
+  'ESTAGIARIO_KANBAN_TOKEN',
+];
 
 export function agentEnv(): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { ...process.env };
