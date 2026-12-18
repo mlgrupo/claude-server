@@ -45,10 +45,12 @@ import {
 } from './escritorio.js';
 import { equipeOcupada, iniciarEquipe, pararEquipe } from './equipe/fluxo.js';
 import { rotaDoWebhookDeEntrada, rotaDosPrintsAssinados, rotasDaEquipe } from './equipe/rotas.js';
+import { estadoDoEstagiario, iniciarEstagiario, perguntarAoEstagiario, receberEventoDoSlack } from './estagiario.js';
 import { listFiles, sendWorkspaceFile } from './files.js';
 import { HttpError, abortAll, activeRunFor, getRun, runningCount, startRun, stopRun, subscribe, type Run, type RunEvent } from './runner.js';
 import { deleteConversation, getConversation, initStore, listConversations } from './store.js';
 import { attachTerminal, closeAllTerminals, terminalCount } from './terminal.js';
+import { enviarAnexo } from './tickets.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -88,10 +90,13 @@ async function main(): Promise<void> {
   iniciarLimpezaDosAgentes();
   await iniciarEscritorio();
   await iniciarEquipe();
+  iniciarEstagiario();
 
   const app = express();
   app.set('trust proxy', true);
   app.disable('x-powered-by');
+  // Antes do JSON: a assinatura do Slack é conferida sobre o corpo cru.
+  app.post('/api/slack/eventos', express.raw({ type: () => true, limit: '1mb' }), receberEventoDoSlack);
   // Os agentes e o kanban recebem imagens em base64: corpo maior só nessas rotas.
   const jsonPadrao = express.json({ limit: '2mb' });
   const jsonDosAgentes = express.json({ limit: '25mb' });
@@ -108,6 +113,8 @@ async function main(): Promise<void> {
   app.get('/health', (_req, res) => {
     res.json({ ok: true, running: runningCount(), agentes: agentesOcupados(), equipe: equipeOcupada() });
   });
+  // Anexos dos tickets: abrem na task do HofOS, para quem não tem login aqui.
+  app.get('/anexos/:id/:nome', enviarAnexo);
   app.post('/api/login', requireJsonBody, login);
   app.post('/api/logout', logout);
 
@@ -292,6 +299,17 @@ async function main(): Promise<void> {
     });
   });
 
+  // Estagiário do Slack: se está ligado e o que ele sabe, e a mesma resposta por HTTP.
+  api.get('/estagiario', (_req, res) => {
+    res.json(estadoDoEstagiario());
+  });
+  api.post(
+    '/estagiario/perguntar',
+    asyncRoute(async (req, res) => {
+      res.json({ resposta: await perguntarAoEstagiario(req.body) });
+    }),
+  );
+
   // Contas: os logins do Claude, do Codex e do Gemini, e qual está em uso.
   const contasComAgentes = async () => ({
     ...(await listarContas()),
@@ -354,7 +372,9 @@ async function main(): Promise<void> {
   app.use(express.static(PUBLIC_DIR, { index: 'index.html', maxAge: '5m' }));
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    if (err instanceof HttpError || err instanceof ErroDeConta) return res.status(err.status).json({ error: err.message });
+    if (err instanceof HttpError || err instanceof ErroDeConta || err instanceof ErroDeAgente) {
+      return res.status(err.status).json({ error: err.message });
+    }
     // Corpo que não é JSON ou passou do limite: erro de quem chamou, não do servidor.
     const tipo = (err as { type?: string } | null)?.type;
     if (tipo === 'entity.parse.failed') return res.status(400).json({ error: 'corpo não é JSON válido', erro: 'json_invalido' });
