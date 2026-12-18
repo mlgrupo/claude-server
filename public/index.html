@@ -10,8 +10,10 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/equipe.css">
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" defer></script>
+  <script src="/equipe.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -32,13 +34,18 @@
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-top">
         <span class="wordmark wordmark-sm">Habblaud</span>
-        <button id="new-chat" class="btn-new" type="button">Nova tarefa</button>
+        <button id="new-chat" class="btn-new" type="button">Nova conversa</button>
       </div>
       <nav id="conv-list" class="conv-list" aria-label="Conversas"></nav>
       <div class="sidebar-bottom">
-        <a id="open-agents" class="side-link" href="#/agentes">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="8" width="6" height="8.5" rx="1"/><rect x="11.5" y="3.5" width="6" height="13" rx="1"/><path d="M4.5 11h2M4.5 13.5h2M13.5 6.5h2M13.5 9h2M13.5 11.5h2"/></svg>
-          Agentes
+        <a id="open-tarefas" class="side-link" href="#/tarefas">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="4" height="13" rx="1"/><rect x="8" y="3.5" width="4" height="8.5" rx="1"/><rect x="13.5" y="3.5" width="4" height="11" rx="1"/></svg>
+          Tarefas
+          <span id="tarefas-badge" class="side-badge" hidden></span>
+        </a>
+        <a id="open-projetos" class="side-link" href="#/projetos">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 6V15.5a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1H10L8.5 4h-5a1 1 0 0 0-1 1z"/></svg>
+          Projetos
         </a>
         <a id="open-office" class="side-link" href="/escritorio" target="_blank" rel="noopener">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17.5V7l7-4 7 4v10.5M3 17.5h14"/><path d="M8 17.5v-4h4v4M6.5 9.5h1.5M12 9.5h1.5"/></svg>
@@ -66,12 +73,13 @@
         <button id="menu" class="icon-btn menu-btn" type="button" aria-label="Abrir conversas">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14"/></svg>
         </button>
-        <h2 id="conv-title" class="conv-title">Nova tarefa</h2>
+        <h2 id="conv-title" class="conv-title">Nova conversa</h2>
         <div id="term-actions" class="term-actions" hidden>
           <a id="term-back" class="btn-line" href="#/contas" hidden>Voltar para Contas</a>
           <span id="term-status" class="term-status" aria-live="polite"></span>
           <button id="term-kill" class="btn-ghost" type="button" title="Finaliza o shell e tudo que estiver rodando nele">Encerrar</button>
         </div>
+        <div id="team-actions" class="team-actions" hidden></div>
         <label id="model-pick" class="model-pick">
           <span class="visually-hidden">Modelo</span>
           <select id="model" title="Modelo usado nas próximas mensagens">
@@ -106,6 +114,8 @@
         </div>
       </form>
 
+      <div id="team-view" class="team-view" hidden></div>
+
       <div id="agents-view" class="agents-view" hidden>
         <div class="agents-inner">
           <section class="agents-head" aria-label="Resumo">
@@ -133,7 +143,7 @@
       <div id="accounts-view" class="accounts-view" hidden>
         <div class="accounts-inner">
           <header class="accounts-head">
-            <p class="accounts-lede">A conta Claude ativa atende o chat; a conta Codex ativa atende o HofOS e o terminal.</p>
+            <p class="accounts-lede">A conta Claude ativa atende o chat e a equipe de desenvolvimento.</p>
             <p id="accounts-agents" class="agents-note"></p>
           </header>
           <p id="accounts-error" class="form-error" role="alert"></p>

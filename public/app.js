@@ -14,7 +14,7 @@ const state = {
   run: null, // execução que o botão Parar controla
   streams: new Set(), // EventSources abertos
   running: new Set(),
-  view: 'chat', // 'chat' | 'terminal' | 'agentes' | 'contas'
+  view: 'chat', // 'chat' | 'terminal' | 'agentes' | 'contas' | 'equipe' (kanban, projetos e webhooks: equipe.js)
 };
 
 const BRAIN_ICON =
@@ -161,7 +161,7 @@ function renderConversation(conv) {
 function resetThread() {
   $('#thread').replaceChildren();
   $('#empty').hidden = false;
-  $('#conv-title').textContent = 'Nova tarefa';
+  $('#conv-title').textContent = 'Nova conversa';
 }
 
 // ---------------------------------------------------------------- Execução ao vivo
@@ -353,12 +353,13 @@ function route() {
     location.assign('/escritorio');
     return;
   }
+  if (equipe.rota(location.hash)) return;
   if (location.hash === '#/terminal') return showTerminal();
   if (location.hash === '#/agentes') return showAgents();
   if (location.hash === '#/contas') return showAccounts();
   if (state.view !== 'chat') {
     setView('chat');
-    $('#conv-title').textContent = 'Nova tarefa';
+    $('#conv-title').textContent = 'Nova conversa';
   }
   const m = location.hash.match(/^#\/c\/([a-z0-9-]+)$/);
   openConversation(m ? m[1] : null);
@@ -669,6 +670,9 @@ function setView(view) {
   const isAgents = view === 'agentes';
   const isAccounts = view === 'contas';
   const isChat = view === 'chat';
+  const isTeam = view === 'equipe';
+  $('#team-view').hidden = !isTeam;
+  $('#team-actions').hidden = !isTeam;
   $('#scroller').hidden = !isChat;
   $('#composer').hidden = !isChat;
   $('#model-pick').hidden = !isChat;
@@ -678,7 +682,6 @@ function setView(view) {
   $('#agents-view').hidden = !isAgents;
   $('#accounts-view').hidden = !isAccounts;
   $('#open-term').classList.toggle('active', isTerm);
-  $('#open-agents').classList.toggle('active', isAgents);
   $('#open-accounts').classList.toggle('active', isAccounts);
   if (isTerm) $('#conv-title').textContent = 'Terminal';
   if (isAgents) $('#conv-title').textContent = 'Agentes';
@@ -767,7 +770,7 @@ function renderAgents() {
   }
   $('#agents-cred').textContent =
     d.credencial === 'assinatura_codex'
-      ? 'Os pedidos do HofOS usam somente a assinatura Codex selecionada em Contas.'
+      ? 'Os pedidos por API usam somente a assinatura Codex selecionada em Contas.'
       : 'Agentes parados: entre com uma conta ChatGPT/Codex em Contas. Não há fallback para Claude ou API.';
   $('#agents-cred').classList.toggle('agents-alert', d.credencial !== 'assinatura_codex');
 
@@ -875,8 +878,8 @@ async function showTerminal() {
 
 // ---------------------------------------------------------------- Contas
 const ACCOUNT_USE = {
-  claude: 'Chat e terminal (comando claude).',
-  codex: 'Pedidos do HofOS e terminal (comando codex).',
+  claude: 'Chat, equipe de desenvolvimento e terminal (comando claude).',
+  codex: 'Pedidos por API e terminal (comando codex).',
   gemini: 'Terminal (comando gemini).',
 };
 let accountsBusy = false;
@@ -917,8 +920,8 @@ function renderAccounts(data) {
   list.replaceChildren();
   $('#accounts-agents').textContent =
     data.agentes?.credencial === 'assinatura_codex'
-      ? 'Os agentes do HofOS usam somente a assinatura Codex marcada como ativa abaixo.'
-      : 'Os agentes do HofOS estão parados. Entre com uma conta ChatGPT no Codex e marque-a como ativa; não há fallback.';
+      ? 'Pedidos por API usam a assinatura Codex marcada como ativa abaixo.'
+      : 'Sem assinatura Codex ativa, os pedidos por API são recusados. O chat e a equipe não dependem dela.';
 
   for (const p of ['claude', 'codex', 'gemini']) {
     const tool = data[p];
@@ -991,6 +994,7 @@ function showLogin() {
   closeStream();
   termDisconnect();
   closeAgentsStream();
+  equipe.desligar();
   $('#app').hidden = true;
   $('#login').hidden = false;
   $('#password').focus();
@@ -999,6 +1003,7 @@ function showLogin() {
 async function showApp() {
   $('#login').hidden = true;
   $('#app').hidden = false;
+  equipe.ligar();
   await refreshList();
   route();
   if (state.view === 'chat') $('#input').focus();
@@ -1090,6 +1095,8 @@ $('#brain').addEventListener('click', (ev) => {
 });
 $('#open-term').addEventListener('click', closeNav);
 $('#open-accounts').addEventListener('click', closeNav);
+$('#open-tarefas').addEventListener('click', closeNav);
+$('#open-projetos').addEventListener('click', closeNav);
 $('#term-kill').addEventListener('click', () => {
   if (!confirm('Encerrar o terminal? Os comandos que estiverem rodando nele serão finalizados.')) return;
   term.killing = true;

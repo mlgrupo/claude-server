@@ -38,6 +38,11 @@ RUN apt-get update \
       jq ripgrep less nano procps unzip zip tmux \
       python3 python3-pip python3-venv \
       build-essential \
+      # Ambiente de teste dos projetos: cada card sobe o próprio banco, se precisar.
+      postgresql redis-server \
+      # Init do container: recolhe os processos órfãos (servidores de teste, navegador, CLIs).
+      # Sem ele, os zumbis se acumulam até o limite de processos e nada mais abre (EAGAIN).
+      tini \
       gosu sudo \
  && install -m 0755 -d /etc/apt/keyrings \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli.gpg \
@@ -59,13 +64,23 @@ RUN npm install -g --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" "@googl
  && mkdir -p /etc/gemini-cli \
  && echo '{"general":{"enableAutoUpdate":false,"enableAutoUpdateNotification":false}}' > /etc/gemini-cli/system-defaults.json
 
+# Navegador (sem interface) dos prints e testes da equipe. A versão acompanha o playwright do package.json
+# (o Python usa o mesmo Chromium). A pasta é do usuário node para um projeto poder baixar o dele.
+ARG PLAYWRIGHT_VERSION=1.65.2
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps --only-shell chromium \
+ && pip3 install --no-cache-dir --break-system-packages "playwright==${PLAYWRIGHT_VERSION}" \
+ && chown -R node:node /opt/ms-playwright \
+ && npm cache clean --force \
+ && rm -rf /var/lib/apt/lists/*
+
 ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/data \
     HOME=/data/home \
     NPM_CONFIG_PREFIX=/data/home/.npm-global \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
-    PATH=/data/home/.npm-global/bin:/data/home/.local/bin:$PATH \
+    PATH=/data/home/.npm-global/bin:/data/home/.local/bin:$PATH:/usr/lib/postgresql/15/bin \
     DISABLE_AUTOUPDATER=1 \
     IS_DOCKER=1
 
@@ -75,6 +90,9 @@ COPY --from=build /app/dist ./dist
 COPY package.json ./
 COPY public ./public
 COPY brain-template ./brain-template
+COPY equipe ./equipe
+COPY --chmod=0755 bin/habblaud-print.mjs ./bin/habblaud-print.mjs
+RUN ln -s /app/bin/habblaud-print.mjs /usr/local/bin/habblaud-print
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # habblaud-conta (login de outra conta) e o invólucro do gemini.
@@ -85,5 +103,5 @@ COPY --from=escritorio /src/package.json /opt/habblaud/package.json
 
 # 3000: o Habblaud (chat, terminal, agentes). 4748: o escritório, com login próprio.
 EXPOSE 3000 4748
-ENTRYPOINT ["docker-entrypoint.sh"]
+ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]
 CMD ["node", "dist/server.js"]

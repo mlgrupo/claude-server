@@ -43,6 +43,8 @@ import {
   iniciarEscritorio,
   pararEscritorio,
 } from './escritorio.js';
+import { equipeOcupada, iniciarEquipe, pararEquipe } from './equipe/fluxo.js';
+import { rotaDoWebhookDeEntrada, rotaDosPrintsAssinados, rotasDaEquipe } from './equipe/rotas.js';
 import { listFiles, sendWorkspaceFile } from './files.js';
 import { HttpError, abortAll, activeRunFor, getRun, runningCount, startRun, stopRun, subscribe, type Run, type RunEvent } from './runner.js';
 import { deleteConversation, getConversation, initStore, listConversations } from './store.js';
@@ -85,14 +87,16 @@ async function main(): Promise<void> {
   await fs.mkdir(config.agentesDir, { recursive: true });
   iniciarLimpezaDosAgentes();
   await iniciarEscritorio();
+  await iniciarEquipe();
 
   const app = express();
   app.set('trust proxy', true);
   app.disable('x-powered-by');
-  // Os agentes recebem imagens em base64: corpo maior só nessa rota.
+  // Os agentes e o kanban recebem imagens em base64: corpo maior só nessas rotas.
   const jsonPadrao = express.json({ limit: '2mb' });
   const jsonDosAgentes = express.json({ limit: '25mb' });
-  app.use((req, res, next) => (req.path.startsWith('/api/v1/agentes') ? jsonDosAgentes : jsonPadrao)(req, res, next));
+  const aceitaImagem = (caminho: string) => caminho.startsWith('/api/v1/agentes') || caminho.startsWith('/api/equipe/');
+  app.use((req, res, next) => (aceitaImagem(req.path) ? jsonDosAgentes : jsonPadrao)(req, res, next));
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
@@ -102,7 +106,7 @@ async function main(): Promise<void> {
 
   // ---- Público ----
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, running: runningCount(), agentes: agentesOcupados() });
+    res.json({ ok: true, running: runningCount(), agentes: agentesOcupados(), equipe: equipeOcupada() });
   });
   app.post('/api/login', requireJsonBody, login);
   app.post('/api/logout', logout);
@@ -131,6 +135,10 @@ async function main(): Promise<void> {
     }),
   );
   app.use('/api/v1', v1);
+
+  // ---- Kanban: webhook de entrada (token próprio) e prints por link assinado ----
+  app.use('/api/webhooks/kanban', rotaDoWebhookDeEntrada());
+  app.use('/prints', rotaDosPrintsAssinados());
 
   // ---- Protegido ----
   const api = express.Router();
@@ -255,6 +263,9 @@ async function main(): Promise<void> {
     }),
   );
 
+  // Equipe de desenvolvimento: kanban, projetos e integrações.
+  api.use('/equipe', rotasDaEquipe());
+
   // Arquivos do workspace: o agente entrega links /api/files/raw?path=... no chat.
   api.get('/files', asyncRoute(listFiles));
   api.get('/files/raw', asyncRoute(sendWorkspaceFile));
@@ -298,8 +309,8 @@ async function main(): Promise<void> {
     asyncRoute(async (req, res) => {
       const { provedor, id } = lerAlvo(req);
       // O chat no meio de uma tarefa passaria a gastar a outra conta.
-      if (provedor === 'claude' && runningCount() > 0) {
-        throw new ErroDeConta(409, 'espere as tarefas do chat terminarem para trocar a conta do Claude');
+      if (provedor === 'claude' && runningCount() + equipeOcupada() > 0) {
+        throw new ErroDeConta(409, 'espere as tarefas do chat e da equipe terminarem para trocar a conta do Claude');
       }
       const liberarTroca = provedor === 'codex' ? reservarTrocaDeContaCodex() : undefined;
       if (provedor === 'codex' && !liberarTroca) {
@@ -363,6 +374,7 @@ async function main(): Promise<void> {
     console.log(`[${signal}] encerrando — interrompendo tarefas em andamento`);
     abortAll();
     pararTodosOsAgentes();
+    void pararEquipe();
     pararEscritorio();
     closeAllTerminals();
     server.close();

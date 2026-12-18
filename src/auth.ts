@@ -175,3 +175,14 @@ export function sessaoDoEscritorioValida(req: WithHeaders): boolean {
   if (!safeEqual(sig, hmac(`escritorio:${exp}`))) return false;
   return Number(exp) > Date.now();
 }
+
+// ---- Links assinados: abrem um print do kanban sem login, por tempo limitado ----
+
+export function assinarLink(caminho: string, ate: number): string {
+  return `ate=${ate}&a=${hmac(`link:${caminho}:${ate}`)}`;
+}
+
+export function linkAssinadoValido(caminho: string, ate: unknown, assinatura: unknown): boolean {
+  if (typeof ate !== 'string' || typeof assinatura !== 'string' || !/^\d{10,16}$/.test(ate)) return false;
+  return safeEqual(assinatura, hmac(`link:${caminho}:${ate}`)) && Number(ate) > Date.now();
+}

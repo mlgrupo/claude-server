@@ -1,0 +1,728 @@
+// =============================================================================
+// O fluxo do kanban.
+//
+//   Backlog ──(você arrasta)──► Orquestrador ──► Desenvolvimento ──► Testes ──► Sua aprovação ──(você)──► Concluído
+//                                    ▲                  ▲                │
+//                                    │ ajuste pedido    └── reprovado ───┘
+//
+// O estado mora no card, não numa fila em memória: o despachante olha os cards
+// e calcula o que dá para começar agora. Depois de um deploy, é só olhar de novo.
+// =============================================================================
+
+import crypto from 'node:crypto';
+import { painelDosAgentes } from '../agentes.js';
+import { config } from '../config.js';
+import { claudeLogado } from '../contas.js';
+import { definirCardEmUso, executarAgenteDaEquipe, limparTemporarios, printDisponivel, type FimDaExecucao } from './executor.js';
+import type { Contexto, Resultado } from './ferramentas.js';
+import {
+  apagarCard,
+  apagarProjeto,
+  avisarQuadro,
+  caminhoDoPrint,
+  comentar,
+  criarCard,
+  definirAmbiente,
+  esperarGravacoes,
+  iniciarLoja,
+  listarCards,
+  listarProjetos,
+  mascarar,
+  nomesDasVariaveis,
+  obterProjeto,
+  salvarCard,
+  type EventoDaExecucao,
+} from './loja.js';
+import { escreverMemoria, registrarEntrega } from './memoria.js';
+import {
+  membros,
+  papeis,
+  pedidoDaMissao,
+  pedidoDaSubtarefa,
+  pedidoDeRetomada,
+  pedidoDoAmbiente,
+  pedidoDoTeste,
+  type AnexoDoCard,
+  type Membro,
+} from './papeis.js';
+import { apagarPastaDoProjeto, atualizarBases, limparPasta, pastaDoCard, prepararPasta, publicar } from './repos.js';
+import {
+  ErroDaEquipe,
+  NOME_DA_COLUNA,
+  PRIORIDADES,
+  type Card,
+  type Coluna,
+  type Estado,
+  type Mudanca,
+  type Papel,
+  type Print,
+  type Projeto,
+  type Subtarefa,
+} from './tipos.js';
+import { iniciarWebhooks, pararWebhooks } from './webhooks.js';
+
+const MAX_REINICIOS = 3;
+
+// ---------------------------------------------------------------------------
+// O que dá para começar agora
+// ---------------------------------------------------------------------------
+
+export interface Trabalho {
+  chave: string;
+  papel: Papel;
+  sub?: Subtarefa;
+}
+
+interface EmAndamento {
+  id: string;
+  cardId: string;
+  chave: string;
+  repos: string[];
+  membro: Membro;
+  desde: string;
+  abort: AbortController;
+  atividade?: EventoDaExecucao;
+  /** Por que foi interrompido de propósito (a pessoa parou, o servidor vai cair). */
+  interrompido?: 'parada' | 'desligando';
+}
+
+/**
+ * As etapas do card que podem começar. Subtarefas em repositórios diferentes
+ * andam juntas; no mesmo repositório, uma por vez (dois agentes no mesmo
+ * diretório do git atropelam o commit um do outro).
+ */
+export function trabalhosProntos(card: Card, andando: Array<{ chave: string; repos: string[] }>): Trabalho[] {
+  if (card.estado !== 'fila' && card.estado !== 'rodando') return [];
+  if (card.coluna === 'desenvolvimento') {
+    if (card.subtarefas.some((s) => s.status === 'aguardando')) return [];
+    // Sobra de outra etapa (a pessoa arrastou no meio): espera terminar.
+    if (andando.some((a) => !card.subtarefas.some((s) => s.id === a.chave))) return [];
+    const ocupados = new Set(andando.flatMap((a) => a.repos));
+    const prontos: Trabalho[] = [];
+    for (const s of card.subtarefas) {
+      if (s.status !== 'pendente' || andando.some((a) => a.chave === s.id)) continue;
+      if (s.dependeDe.some((id) => card.subtarefas.find((x) => x.id === id)?.status !== 'feita')) continue;
+      if (s.repos.some((r) => ocupados.has(r))) continue;
+      for (const r of s.repos) ocupados.add(r);
+      prontos.push({ chave: s.id, papel: s.papel, sub: s });
+    }
+    return prontos;
+  }
+  if (andando.length) return [];
+  if (card.tipo === 'ambiente') return card.coluna === 'testes' ? [{ chave: 'ambiente', papel: 'tester' }] : [];
+  if (card.coluna === 'orquestrador') return [{ chave: 'missao', papel: 'orquestrador' }];
+  if (card.coluna === 'testes') return [{ chave: 'teste', papel: 'tester' }];
+  return [];
+}
+
+/** Estado do card em desenvolvimento, pelas subtarefas. */
+export function estadoDoDesenvolvimento(card: Card): Estado {
+  if (card.estado === 'erro' || card.estado === 'parado') return card.estado;
+  if (card.subtarefas.some((s) => s.status === 'rodando')) return 'rodando';
+  if (card.subtarefas.some((s) => s.status === 'aguardando')) return 'aguardando';
+  return 'fila';
+}
+
+// ---------------------------------------------------------------------------
+// Despachante
+// ---------------------------------------------------------------------------
+
+const andamento = new Map<string, EmAndamento>();
+const terminos = new Map<string, Promise<void>>();
+let desligando = false;
+let ligada = false;
+let relogio: NodeJS.Timeout | undefined;
+let executar = executarAgenteDaEquipe;
+
+/** Os testes trocam o Claude por um agente de mentira. */
+export function usarExecutor(f: typeof executarAgenteDaEquipe): void {
+  executar = f;
+}
+
+const doCard = (id: string) => [...andamento.values()].filter((a) => a.cardId === id);
+export const equipeOcupada = () => andamento.size;
+
+function membroLivre(papel: Papel): Membro | undefined {
+  const ocupados = new Set([...andamento.values()].map((a) => a.membro.id));
+  return membros().find((m) => m.papel === papel && !ocupados.has(m.id));
+}
+
+/** No Mac (desenvolvimento local) o login fica no Keychain, que a tela Contas não lê. */
+const claudePronto = () => claudeLogado() || process.platform === 'darwin';
+
+export function despachar(): void {
+  if (!ligada || desligando || !claudePronto()) return;
+  const peso = (c: Card) => PRIORIDADES.indexOf(c.prioridade);
+  const naVez = listarCards()
+    .filter((c) => c.estado === 'fila' || c.estado === 'rodando')
+    .sort((a, b) => peso(a) - peso(b) || a.ordem - b.ordem);
+  for (const card of naVez) {
+    for (const t of trabalhosProntos(card, doCard(card.id))) {
+      if (andamento.size >= config.equipeMaxSimultaneos) return;
+      const membro = membroLivre(t.papel);
+      if (!membro) continue;
+      comecar(card, t, membro);
+    }
+  }
+}
+
+function comecar(card: Card, t: Trabalho, membro: Membro): void {
+  const item: EmAndamento = {
+    id: crypto.randomUUID(),
+    cardId: card.id,
+    chave: t.chave,
+    repos: t.sub?.repos ?? [],
+    membro,
+    desde: new Date().toISOString(),
+    abort: new AbortController(),
+  };
+  andamento.set(item.id, item);
+  const fim = trabalhar(card, t, item)
+    .catch((err) => {
+      console.error(`[equipe] card #${card.numero} (${t.chave}):`, err);
+      falhar(card, t, `erro interno: ${(err as Error).message}`);
+    })
+    .finally(() => {
+      andamento.delete(item.id);
+      terminos.delete(item.id);
+      avisarQuadro();
+      despachar();
+    });
+  terminos.set(item.id, fim);
+}
+
+function mudarEstado(card: Card, estado: Estado, motivo?: string): Mudanca[] {
+  const de = card.estado;
+  card.estado = estado;
+  if (motivo) card.motivo = motivo;
+  else delete card.motivo;
+  return de === estado && !motivo ? [] : [{ evento: 'card.estado', dados: { de, para: estado, motivo: motivo ?? null } }];
+}
+
+function mudarColuna(card: Card, coluna: Coluna): Mudanca[] {
+  const de = card.coluna;
+  if (de === coluna) return [];
+  card.coluna = coluna;
+  card.ordem = Date.now();
+  return [{ evento: 'card.movido', dados: { de, para: coluna, deNome: NOME_DA_COLUNA[de], paraNome: NOME_DA_COLUNA[coluna] } }];
+}
+
+const TITULO_DA_ETAPA: Record<string, string> = { missao: 'Montando a missão', teste: 'Testando', ambiente: 'Preparando o ambiente' };
+
+async function trabalhar(card: Card, t: Trabalho, item: EmAndamento): Promise<void> {
+  const projeto = obterProjeto(card.projetoId);
+  const retomada = (card.retomadas[t.chave] ??= { reinicios: 0, inicio: new Date().toISOString() });
+  const retomou = Boolean(retomada.sessao);
+  const execucao = {
+    id: item.id,
+    papel: t.papel,
+    membro: item.membro.nome,
+    chave: t.chave,
+    titulo: t.sub?.titulo ?? TITULO_DA_ETAPA[t.chave],
+    status: 'rodando' as Card['execucoes'][number]['status'],
+    inicio: item.desde,
+    fim: undefined as string | undefined,
+    passos: undefined as number | undefined,
+    resumo: undefined as string | undefined,
+  };
+  card.execucoes.push(execucao);
+  const mudancas = mudarEstado(card, 'rodando');
+  if (t.sub) {
+    t.sub.status = 'rodando';
+    mudancas.push({ evento: 'card.subtarefa', dados: { id: t.sub.id, titulo: t.sub.titulo, status: 'rodando', agente: item.membro.nome } });
+  }
+  salvarCard(card, ...mudancas);
+
+  const encerrar = (status: typeof execucao.status, resumo?: string, passos?: number) => {
+    execucao.status = status;
+    execucao.fim = new Date().toISOString();
+    execucao.passos = passos;
+    execucao.resumo = resumo?.slice(0, 600);
+  };
+
+  let ctx: Contexto;
+  let fim: FimDaExecucao;
+  try {
+    if (t.chave === 'ambiente') definirAmbiente(projeto.id, 'preparando');
+    // Só no começo do card: depois, a branch já existe e o trabalho continua nela.
+    if (!retomou && (t.chave === 'ambiente' || t.chave === 'missao')) await atualizarBases(projeto);
+    const pasta = await prepararPasta(projeto, card);
+    if (item.interrompido) throw new Error('interrompido');
+    ctx = { card, projeto, papel: t.papel, autor: item.membro.nome, chave: t.chave, pasta, inicio: retomada.inicio };
+    const resposta = retomada.resposta;
+    fim = await executar({
+      id: item.id,
+      ctx,
+      titulo: `${item.membro.nome} · #${card.numero} ${t.sub?.titulo ?? card.titulo}`.slice(0, 120),
+      prompt: retomou ? pedidoDeRetomada(resposta) : pedidoDaEtapa(card, projeto, t),
+      sessao: retomada.sessao,
+      abort: item.abort,
+      aoAbrirSessao: (sessao) => {
+        retomada.sessao = sessao;
+        // A resposta já está na conversa: numa nova retomada, ela não se repete.
+        delete retomada.resposta;
+        salvarCard(card);
+      },
+      aoVivo: (evento) => {
+        item.atividade = evento;
+        for (const f of ouvintesAoVivo) f({ execucao: item.id, membro: item.membro.id, card: card.id, evento });
+      },
+    });
+  } catch (err) {
+    if (!item.interrompido) {
+      encerrar('erro', (err as Error).message);
+      falhar(card, t, (err as Error).message);
+      return;
+    }
+    fim = { ok: false };
+    ctx = { card, projeto, papel: t.papel, autor: item.membro.nome, chave: t.chave, pasta: pastaDoCard(projeto, card), inicio: retomada.inicio };
+  }
+
+  // Interrompido de propósito: quem interrompeu já decidiu o estado do card.
+  if (item.interrompido) {
+    encerrar(item.interrompido === 'parada' ? 'parada' : 'interrompida', undefined, fim.passos);
+    salvarCard(card);
+    return;
+  }
+  if (ctx.resultado) {
+    encerrar('ok', ctx.resultado.resumo, fim.passos);
+    delete card.retomadas[t.chave];
+    await aplicar(card, projeto, t, item.membro, ctx.resultado);
+    return;
+  }
+  if (ctx.pergunta) {
+    encerrar('pergunta', ctx.pergunta, fim.passos);
+    if (t.sub) t.sub.status = 'aguardando';
+    const estado = t.sub ? estadoDoDesenvolvimento(card) : 'aguardando';
+    salvarCard(card, ...mudarEstado(card, estado, ctx.pergunta));
+    return;
+  }
+  const erro = mascarar(projeto.id, fim.erro ?? 'falha desconhecida');
+  encerrar('erro', erro, fim.passos);
+  // Se nem a retomada deu certo, a próxima tentativa começa uma sessão nova.
+  if (retomou) delete card.retomadas[t.chave];
+  falhar(card, t, erro);
+}
+
+function anexosDoCard(card: Card): AnexoDoCard[] {
+  return card.comentarios
+    .filter((c) => (c.tipo === 'comentario' || c.tipo === 'resposta') && c.prints?.length)
+    .flatMap((c) => c.prints!.map((p) => ({ caminho: caminhoDoPrint(card.id, p.arquivo) ?? '', legenda: p.legenda })))
+    .filter((a) => a.caminho);
+}
+
+function pedidoDaEtapa(card: Card, projeto: Projeto, t: Trabalho): string {
+  const anexos = anexosDoCard(card);
+  if (t.chave === 'ambiente') return pedidoDoAmbiente(card, projeto, nomesDasVariaveis(projeto.id));
+  if (t.chave === 'missao') return pedidoDaMissao(card, anexos);
+  if (t.chave === 'teste') return pedidoDoTeste(card, anexos);
+  return pedidoDaSubtarefa(card, t.sub!, anexos);
+}
+
+function falhar(card: Card, t: Trabalho, motivo: string): void {
+  if (t.sub && t.sub.status === 'rodando') t.sub.status = 'pendente';
+  if (card.tipo === 'ambiente') definirAmbiente(card.projetoId, 'erro', motivo.slice(0, 500));
+  comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: `Etapa parada: ${motivo}` }, ...mudarEstado(card, 'erro', motivo.slice(0, 1000)));
+}
+
+// ---------------------------------------------------------------------------
+// O que fazer com cada entrega
+// ---------------------------------------------------------------------------
+
+function novasSubtarefas(card: Card, rodada: number, lista: Array<Omit<Subtarefa, 'id' | 'status' | 'rodada' | 'dependeDe'> & { dependeDe: number[] }>): Subtarefa[] {
+  const base = card.subtarefas.length;
+  return lista.map((s, i) => ({
+    id: `s${base + i + 1}`,
+    papel: s.papel,
+    titulo: s.titulo,
+    instrucoes: s.instrucoes,
+    repos: [...new Set(s.repos)],
+    dependeDe: s.dependeDe.map((n) => `s${base + n}`),
+    status: 'pendente',
+    rodada,
+  }));
+}
+
+async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro, r: Resultado): Promise<void> {
+  const quem = { autor: membro.nome, papel: t.papel };
+  if (r.tipo === 'missao') {
+    const ajuste = Boolean(card.missao);
+    card.missao = { resumo: r.resumo, analise: r.analise, criterios: r.criterios, planoDeTeste: r.planoDeTeste };
+    delete card.criterios;
+    const novas = novasSubtarefas(card, ajuste ? 2 : 1, r.subtarefas);
+    // Num ajuste, o que tinha ficado por fazer da missão antiga sai: a nova já conta com isso.
+    if (ajuste) card.subtarefas = card.subtarefas.filter((s) => s.status === 'feita');
+    card.subtarefas.push(...novas);
+    card.rodada = 1;
+    comentar(
+      card,
+      { ...quem, tipo: 'missao', texto: r.resumo },
+      { evento: 'card.missao', dados: { missao: card.missao, subtarefas: novas.map(({ id, papel, titulo }) => ({ id, papel, titulo })) } },
+      ...mudarColuna(card, 'desenvolvimento'),
+      ...mudarEstado(card, 'fila'),
+    );
+    return;
+  }
+  if (r.tipo === 'tarefa') {
+    const sub = t.sub!;
+    sub.status = 'feita';
+    sub.resumo = r.resumo;
+    const mudancas: Mudanca[] = [{ evento: 'card.subtarefa', dados: { id: sub.id, titulo: sub.titulo, status: 'feita', agente: membro.nome } }];
+    if (card.subtarefas.every((s) => s.status === 'feita') && card.estado !== 'erro' && card.estado !== 'parado') {
+      mudancas.push(...mudarColuna(card, 'testes'), ...mudarEstado(card, 'fila'));
+    } else {
+      const estado = estadoDoDesenvolvimento(card);
+      // Outra subtarefa está com pergunta aberta: o motivo do card continua sendo ela.
+      const motivo = temPergunta(card) ? ultimaPergunta(card) : estado === 'erro' ? card.motivo : undefined;
+      mudancas.push(...mudarEstado(card, estado, motivo));
+    }
+    comentar(card, { ...quem, tipo: 'entrega', texto: `**${sub.titulo}**\n\n${r.resumo}` }, ...mudancas);
+    return;
+  }
+  if (r.tipo === 'veredito') {
+    card.criterios = r.criterios;
+    const veredito: Mudanca = { evento: 'card.veredito', dados: { aprovado: r.aprovado, rodada: card.rodada, resumo: r.resumo, criterios: r.criterios, problemas: r.problemas } };
+    if (!r.aprovado) {
+      const texto = `**Devolvido para os devs**\n\n${r.resumo}\n\n${r.problemas.map((p) => `- **${p.titulo}** (${p.papel}): ${p.descricao}`).join('\n')}`;
+      const limite = card.rodada >= config.equipeRodadas;
+      const rodada = card.rodada + 1;
+      card.subtarefas.push(
+        ...novasSubtarefas(card, rodada, r.problemas.map((p) => ({ papel: p.papel, titulo: p.titulo, instrucoes: p.descricao, repos: p.repos, dependeDe: [] }))),
+      );
+      card.rodada = rodada;
+      comentar(
+        card,
+        { ...quem, tipo: 'veredito', texto },
+        veredito,
+        ...mudarColuna(card, 'desenvolvimento'),
+        ...(limite
+          ? mudarEstado(card, 'erro', `O Tester reprovou ${config.equipeRodadas} vezes. Leia o último veredito: para insistir, use Tentar de novo; para mudar o rumo, comente e arraste para o Orquestrador.`)
+          : mudarEstado(card, 'fila')),
+      );
+      return;
+    }
+    comentar(card, { ...quem, tipo: 'veredito', texto: `**Aprovado nos testes**\n\n${r.resumo}` }, veredito);
+    card.entrega = await publicar(projeto, card, corpoDoPr(card, r.resumo));
+    comentar(
+      card,
+      { autor: 'Sistema', tipo: 'entrega', texto: textoDaEntrega(card) },
+      { evento: 'card.entrega', dados: { entrega: card.entrega } },
+      ...mudarColuna(card, 'aprovacao'),
+      ...mudarEstado(card, 'parado'),
+    );
+    return;
+  }
+  await escreverMemoria(projeto, 'mapa', r.mapa);
+  await escreverMemoria(projeto, 'ambiente', r.roteiro);
+  definirAmbiente(projeto.id, r.situacao, r.situacao === 'parcial' ? r.resumo.slice(0, 500) : undefined);
+  comentar(
+    card,
+    { ...quem, tipo: 'entrega', texto: `**Ambiente ${r.situacao === 'pronto' ? 'pronto' : 'pronto em parte'}**\n\n${r.resumo}` },
+    ...mudarColuna(card, 'concluido'),
+    ...mudarEstado(card, 'parado'),
+  );
+  await limparDisco(projeto, card);
+}
+
+async function limparDisco(projeto: Projeto, card: Card): Promise<void> {
+  await limparPasta(projeto, card);
+  await limparTemporarios(card.id);
+}
+
+const temPergunta = (card: Card) => card.estado === 'aguardando' || card.subtarefas.some((s) => s.status === 'aguardando');
+const ultimaPergunta = (card: Card) => [...card.comentarios].reverse().find((c) => c.tipo === 'pergunta')?.texto;
+
+function corpoDoPr(card: Card, resumoDoTeste: string): string {
+  return [
+    card.missao?.resumo ?? '',
+    '',
+    '## Critérios de aceite',
+    ...(card.criterios ?? []).map((c) => `- [${c.ok ? 'x' : ' '}] ${c.criterio} — ${c.evidencia}`),
+    '',
+    '## Testes',
+    resumoDoTeste,
+    '',
+    `Card #${card.numero} do Habblaud${config.appUrl ? `: ${config.appUrl}/#/tarefas/${card.numero}` : ''}`,
+  ].join('\n');
+}
+
+function textoDaEntrega(card: Card): string {
+  const e = card.entrega!;
+  if (!e.repos.length) return 'Nenhum repositório mudou, então não há nada para publicar.';
+  return e.repos
+    .map((r) => {
+      const commits = `${r.commits} ${r.commits === 1 ? 'commit' : 'commits'}`;
+      if (r.pr) return `- **${r.nome}**: ${commits}, [abrir o pull request](${r.pr})`;
+      if (r.publicado) return `- **${r.nome}**: ${commits} na branch \`${e.branch}\`${r.aviso ? `. Não consegui abrir o pull request: ${r.aviso}` : ''}`;
+      return `- **${r.nome}**: ${commits} prontos na branch \`${e.branch}\`, mas não publiquei: ${r.aviso ?? 'motivo desconhecido'}`;
+    })
+    .join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// O que a pessoa faz
+// ---------------------------------------------------------------------------
+
+/** Interrompe o que estiver rodando no card, sem decidir o estado dele. */
+function interromper(card: Card): void {
+  for (const a of doCard(card.id)) {
+    a.interrompido = 'parada';
+    a.abort.abort();
+  }
+  for (const s of card.subtarefas) if (s.status === 'rodando') s.status = 'pendente';
+}
+
+export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
+  if (coluna === card.coluna) {
+    if (ordem !== undefined) {
+      card.ordem = ordem;
+      salvarCard(card);
+    }
+    return;
+  }
+  if (card.tipo === 'ambiente' && coluna !== 'concluido') {
+    throw new ErroDaEquipe(409, 'o card de ambiente anda sozinho. Para refazer, use Preparar ambiente no projeto');
+  }
+  const trabalhando = doCard(card.id).length > 0;
+  let estado: Estado = 'parado';
+  if (coluna === 'orquestrador') {
+    const projeto = obterProjeto(card.projetoId);
+    if (!['pronto', 'parcial'].includes(projeto.ambiente.status)) {
+      const porque = projeto.ambiente.status === 'erro' ? 'falhou: abra o card de ambiente, resolva e tente de novo' : 'ainda está sendo preparado';
+      throw new ErroDaEquipe(409, `o ambiente de teste do projeto ${projeto.nome} ${porque}`);
+    }
+    interromper(card);
+    // Novo pedido ao Orquestrador: ele relê o card inteiro, com os comentários novos.
+    delete card.retomadas.missao;
+    delete card.retomadas.teste;
+    estado = 'fila';
+  } else if (coluna === 'desenvolvimento') {
+    if (!card.missao) throw new ErroDaEquipe(409, 'este card ainda não tem missão. Arraste para o Orquestrador primeiro');
+    if (card.subtarefas.every((s) => s.status === 'feita')) {
+      throw new ErroDaEquipe(409, 'os devs já terminaram tudo. Para pedir um ajuste, comente o que quer mudar e arraste para o Orquestrador');
+    }
+    estado = card.subtarefas.some((s) => s.status === 'aguardando') ? 'aguardando' : 'fila';
+  } else if (coluna === 'testes') {
+    if (!card.missao || card.subtarefas.some((s) => s.status !== 'feita')) {
+      throw new ErroDaEquipe(409, 'só dá para testar depois que os devs terminarem');
+    }
+    delete card.retomadas.teste;
+    estado = 'fila';
+  } else if (coluna === 'aprovacao') {
+    throw new ErroDaEquipe(409, 'o card só chega em Sua aprovação depois que o Tester aprova');
+  } else if (coluna === 'concluido' && trabalhando) {
+    throw new ErroDaEquipe(409, 'a equipe está trabalhando neste card. Pare antes de concluir');
+  }
+  if (coluna === 'backlog') interromper(card);
+  const mudancas = [...mudarColuna(card, coluna), ...mudarEstado(card, estado, estado === 'aguardando' ? ultimaPergunta(card) : undefined)];
+  if (ordem !== undefined) card.ordem = ordem;
+  salvarCard(card, ...mudancas);
+  if (coluna === 'concluido') void concluir(card);
+  despachar();
+}
+
+async function concluir(card: Card): Promise<void> {
+  try {
+    const projeto = obterProjeto(card.projetoId);
+    if (card.missao) {
+      const prs = (card.entrega?.repos ?? []).flatMap((r) => (r.pr ? [`- ${r.nome}: ${r.pr}`] : []));
+      await registrarEntrega(projeto, card.numero, card.titulo, [card.missao.resumo, ...(prs.length ? ['', ...prs] : [])].join('\n'));
+    }
+    await limparDisco(projeto, card);
+  } catch (err) {
+    console.error(`[equipe] fechamento do card #${card.numero}:`, err);
+  }
+}
+
+export function pararCard(card: Card): void {
+  if (card.estado !== 'fila' && card.estado !== 'rodando') throw new ErroDaEquipe(409, 'este card não está em andamento');
+  interromper(card);
+  if (card.tipo === 'ambiente') definirAmbiente(card.projetoId, 'erro', 'preparação parada por você');
+  comentar(card, { autor: 'Você', tipo: 'sistema', texto: 'Parou o trabalho neste card.' }, ...mudarEstado(card, 'parado'));
+}
+
+/** Continua de onde parou, depois de um erro ou de uma parada. */
+export function tentarDeNovo(card: Card): void {
+  if (card.estado !== 'erro' && card.estado !== 'parado') throw new ErroDaEquipe(409, 'este card já está em andamento');
+  if (!['orquestrador', 'desenvolvimento', 'testes'].includes(card.coluna)) throw new ErroDaEquipe(409, 'arraste o card para o Orquestrador para começar');
+  for (const r of Object.values(card.retomadas)) r.reinicios = 0;
+  if (card.coluna === 'desenvolvimento') {
+    if (card.rodada > config.equipeRodadas) card.rodada = 1;
+    if (card.subtarefas.every((s) => s.status === 'feita')) salvarCard(card, ...mudarColuna(card, 'testes'));
+  }
+  const aguardando = card.coluna === 'desenvolvimento' && card.subtarefas.some((s) => s.status === 'aguardando');
+  salvarCard(card, ...mudarEstado(card, aguardando ? 'aguardando' : 'fila', aguardando ? ultimaPergunta(card) : undefined));
+  despachar();
+}
+
+/** Comentário da pessoa. Se um agente está esperando resposta, é a resposta. */
+export function comentarComoPessoa(card: Card, texto: string, prints: Print[]): void {
+  if (!texto.trim() && !prints.length) throw new ErroDaEquipe(400, 'escreva algo ou anexe uma imagem');
+  const esperando = card.subtarefas.filter((s) => s.status === 'aguardando');
+  const responde = temPergunta(card);
+  const dados = { autor: 'Você', tipo: responde ? ('resposta' as const) : ('comentario' as const), texto: texto.trim(), prints };
+  if (!responde) {
+    comentar(card, dados);
+    return;
+  }
+  const imagens = prints.map((p) => caminhoDoPrint(card.id, p.arquivo)).filter(Boolean);
+  const resposta = [texto.trim(), ...(imagens.length ? [`Imagens (abra com Read):\n${imagens.join('\n')}`] : [])].filter(Boolean).join('\n\n');
+  const chaves = card.coluna === 'desenvolvimento' ? esperando.map((s) => s.id) : [card.tipo === 'ambiente' ? 'ambiente' : card.coluna === 'orquestrador' ? 'missao' : 'teste'];
+  for (const chave of chaves) (card.retomadas[chave] ??= { reinicios: 0, inicio: new Date().toISOString() }).resposta = resposta;
+  for (const s of esperando) s.status = 'pendente';
+  // Com outro agente ainda rodando, o card segue "rodando" e só a pergunta sai.
+  comentar(card, dados, ...mudarEstado(card, card.estado === 'aguardando' ? 'fila' : card.estado));
+  despachar();
+}
+
+export async function removerCard(card: Card): Promise<void> {
+  interromper(card);
+  card.estado = 'parado';
+  await Promise.all(doCard(card.id).map((a) => terminos.get(a.id)));
+  const projeto = listarProjetos().find((p) => p.id === card.projetoId);
+  if (projeto) await limparDisco(projeto, card);
+  apagarCard(card);
+}
+
+/** Cria o card que clona, mapeia e deixa o projeto rodando. */
+export function prepararAmbiente(projeto: Projeto): Card {
+  const aberto = listarCards().find((c) => c.tipo === 'ambiente' && c.projetoId === projeto.id && c.coluna !== 'concluido');
+  if (aberto) {
+    if (aberto.estado === 'erro' || aberto.estado === 'parado') tentarDeNovo(aberto);
+    return aberto;
+  }
+  const card = criarCard(
+    { titulo: `Mapear e preparar o ambiente: ${projeto.nome}`, descricao: 'Clonar os repositórios, entender o projeto e deixar o ambiente de teste funcionando.', projetoId: projeto.id, prioridade: 'alta' },
+    'sistema',
+    'ambiente',
+  );
+  definirAmbiente(projeto.id, 'preparando');
+  salvarCard(card, ...mudarColuna(card, 'testes'), ...mudarEstado(card, 'fila'));
+  despachar();
+  return card;
+}
+
+export async function removerProjeto(projeto: Projeto): Promise<void> {
+  const abertos = listarCards().filter((c) => c.projetoId === projeto.id);
+  if (abertos.some((c) => c.tipo === 'tarefa')) throw new ErroDaEquipe(409, 'apague os cards deste projeto antes de apagar o projeto');
+  for (const c of abertos) await removerCard(c);
+  await apagarPastaDoProjeto(projeto);
+  apagarProjeto(projeto.id);
+}
+
+// ---------------------------------------------------------------------------
+// Tela ao vivo
+// ---------------------------------------------------------------------------
+
+export interface EventoAoVivo {
+  execucao: string;
+  membro: string;
+  card: string;
+  evento: EventoDaExecucao;
+}
+const ouvintesAoVivo = new Set<(e: EventoAoVivo) => void>();
+
+export function ouvirAoVivo(f: (e: EventoAoVivo) => void): () => void {
+  ouvintesAoVivo.add(f);
+  return () => ouvintesAoVivo.delete(f);
+}
+
+const MAX_CONCLUIDOS = 60;
+
+function resumoDoCard(c: Card) {
+  const comPrint = [...c.comentarios].reverse().find((x) => x.prints?.length);
+  return {
+    id: c.id,
+    numero: c.numero,
+    tipo: c.tipo,
+    titulo: c.titulo,
+    projetoId: c.projetoId,
+    prioridade: c.prioridade,
+    coluna: c.coluna,
+    estado: c.estado,
+    pergunta: temPergunta(c),
+    motivo: c.motivo?.slice(0, 240),
+    ordem: c.ordem,
+    origem: c.origem,
+    rodada: c.rodada,
+    atualizadoEm: c.atualizadoEm,
+    subtarefas: c.subtarefas.map((s) => ({ papel: s.papel, status: s.status })),
+    comentarios: c.comentarios.length,
+    prints: c.comentarios.reduce((n, x) => n + (x.prints?.length ?? 0), 0),
+    ultimoPrint: comPrint?.prints?.at(-1)?.arquivo ?? null,
+  };
+}
+
+export function quadro() {
+  const todos = listarCards();
+  const concluidos = todos.filter((c) => c.coluna === 'concluido').sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm));
+  const visiveis = [...todos.filter((c) => c.coluna !== 'concluido'), ...concluidos.slice(0, MAX_CONCLUIDOS)];
+  return {
+    claude: claudePronto(),
+    uso: painelDosAgentes().assinatura,
+    maxSimultaneos: config.equipeMaxSimultaneos,
+    projetos: listarProjetos().map((p) => ({ ...p, variaveis: nomesDasVariaveis(p.id) })),
+    cards: visiveis.map(resumoDoCard).sort((a, b) => a.ordem - b.ordem),
+    concluidosOcultos: Math.max(0, concluidos.length - MAX_CONCLUIDOS),
+    papeis: [...papeis.values()],
+    equipe: membros().map((m) => {
+      const a = [...andamento.values()].find((x) => x.membro.id === m.id);
+      const card = a && todos.find((c) => c.id === a.cardId);
+      return {
+        ...m,
+        trabalho: a && card ? { execucao: a.id, cardId: card.id, numero: card.numero, titulo: card.titulo, desde: a.desde, atividade: a.atividade ?? null } : null,
+      };
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Liga e desliga
+// ---------------------------------------------------------------------------
+
+export async function iniciarEquipe(): Promise<void> {
+  desligando = false;
+  definirCardEmUso((id) => doCard(id).length);
+  await iniciarLoja();
+  await iniciarWebhooks();
+  if (executar === executarAgenteDaEquipe && !printDisponivel()) {
+    console.warn('[equipe] habblaud-print não está no PATH: o Tester não vai conseguir tirar prints.');
+  }
+  retomarInterrompidos();
+  ligada = true;
+  relogio = setInterval(despachar, 15_000);
+  relogio.unref();
+  despachar();
+}
+
+/** O servidor caiu ou fez deploy no meio: o que estava rodando volta para a fila. */
+function retomarInterrompidos(): void {
+  for (const card of listarCards()) {
+    const presas = card.execucoes.filter((e) => e.status === 'rodando' || (e.status === 'interrompida' && card.estado === 'rodando' && e === card.execucoes.at(-1)));
+    if (!presas.length && card.estado !== 'rodando') continue;
+    let demais = false;
+    for (const e of presas) {
+      e.status = 'interrompida';
+      e.fim ??= new Date().toISOString();
+      const r = card.retomadas[e.chave];
+      if (r && ++r.reinicios > MAX_REINICIOS) demais = true;
+    }
+    for (const s of card.subtarefas) if (s.status === 'rodando') s.status = 'pendente';
+    if (card.estado !== 'rodando') salvarCard(card);
+    else if (demais) salvarCard(card, ...mudarEstado(card, 'erro', `o servidor reiniciou ${MAX_REINICIOS + 1} vezes no meio desta etapa`));
+    else salvarCard(card, ...mudarEstado(card, 'fila'));
+  }
+}
+
+export async function pararEquipe(): Promise<void> {
+  desligando = true;
+  ligada = false;
+  clearInterval(relogio);
+  for (const a of andamento.values()) {
+    a.interrompido ??= 'desligando';
+    a.abort.abort();
+  }
+  await Promise.allSettled([...terminos.values()]);
+  pararWebhooks();
+  await esperarGravacoes();
+}

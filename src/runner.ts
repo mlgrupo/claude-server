@@ -14,7 +14,7 @@ import {
 } from './store.js';
 
 // Ferramentas que dependem de um humano respondendo — num servidor autônomo elas só travariam a tarefa.
-const NEEDS_HUMAN_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
+export const NEEDS_HUMAN_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 // A consolidação de memória só lê e escreve arquivos.
 const REFLECTION_BLOCKED_TOOLS = [...NEEDS_HUMAN_TOOLS, 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'NotebookEdit'];
 
@@ -384,7 +384,7 @@ function clip(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-function summarizeTool(name: string, input: unknown): string {
+export function summarizeTool(name: string, input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
   let s: string;
@@ -427,7 +427,7 @@ function summarizeTool(name: string, input: unknown): string {
   return clip(s.replace(/\s+/g, ' ').trim(), 300);
 }
 
-function previewResult(content: unknown): string {
+export function previewResult(content: unknown): string {
   let text = '';
   if (typeof content === 'string') text = content;
   else if (Array.isArray(content)) {
@@ -438,7 +438,7 @@ function previewResult(content: unknown): string {
   return clip(text, 4000);
 }
 
-function describeError(code: string): string {
+export function describeError(code: string): string {
   const map: Record<string, string> = {
     authentication_failed: 'Falha de autenticação com o Claude — entre de novo com a conta em Contas, no menu.',
     oauth_org_not_allowed: 'A organização desse token não tem acesso ao Claude Code.',

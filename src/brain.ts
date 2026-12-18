@@ -51,8 +51,17 @@ export async function initBrain(): Promise<void> {
   }
 }
 
+// O chat e a equipe gravam no mesmo repositório: um commit por vez.
+let commits: Promise<unknown> = Promise.resolve();
+
 /** Faz commit de tudo que mudou no cérebro. Retorna true se havia mudanças. */
-export async function commitBrain(message: string): Promise<boolean> {
+export function commitBrain(message: string): Promise<boolean> {
+  const proximo = commits.then(() => commitAgora(message));
+  commits = proximo;
+  return proximo;
+}
+
+async function commitAgora(message: string): Promise<boolean> {
   try {
     await git('add', '-A');
     const status = await git('status', '--porcelain');
@@ -110,6 +119,7 @@ Registre só o que for reutilizável:
 - Erros, armadilhas e becos sem saída, e como foram contornados.
 - Preferências, convenções e decisões do usuário/empresa.
 - Fatos sobre projetos, repositórios, serviços e infraestrutura (nomes, URLs, onde fica cada coisa) — NUNCA valores de senhas, tokens ou chaves.
+- Decisões de um projeto cadastrado vão em ${B}/projetos/<id>/decisoes.md (acrescente no fim, com data e motivo; não reescreva o que já está lá).
 - Comandos e procedimentos úteis. Se um procedimento tiver vários passos e for se repetir, crie também uma skill em ~/.claude/skills/<nome>/SKILL.md (frontmatter com name e description).
 
 Não registre: detalhes efêmeros desta conversa, obviedades, nem o que já está registrado.

@@ -57,6 +57,13 @@ export const config = {
   /** Tokens de sistemas que só chamam os agentes: "hofos:<token>,outro:<token>". */
   clientTokens: lerTokensDeClientes(env('CLIENT_TOKENS')),
 
+  // Equipe de desenvolvimento (kanban): Orquestrador, Frontend, Backend e Tester.
+  equipeAjustes: env('EQUIPE'),
+  equipeMaxSimultaneos: num('EQUIPE_MAX_SIMULTANEOS', 4),
+  equipeLimiteMs: num('EQUIPE_LIMITE_MIN', 90) * 60_000,
+  /** Quantas vezes o Tester pode devolver o card para os devs antes de chamar você. */
+  equipeRodadas: num('EQUIPE_RODADAS', 3),
+
   // Escritório (Habblaud): os agentes trabalhando ao vivo, em pixel art.
   escritorio: env('ESCRITORIO') !== 'off',
   escritorioDir: path.resolve(env('ESCRITORIO_DIR') ?? '/opt/habblaud'),
