@@ -45,7 +45,14 @@ import {
 } from './escritorio.js';
 import { equipeOcupada, iniciarEquipe, pararEquipe } from './equipe/fluxo.js';
 import { rotaDoWebhookDeEntrada, rotaDosPrintsAssinados, rotasDaEquipe } from './equipe/rotas.js';
-import { estadoDoEstagiario, iniciarEstagiario, perguntarAoEstagiario, receberEventoDoSlack } from './estagiario.js';
+import {
+  decidirTicket,
+  estadoDoEstagiario,
+  iniciarEstagiario,
+  painelDosTickets,
+  perguntarAoEstagiario,
+  receberEventoDoSlack,
+} from './estagiario.js';
 import { listFiles, sendWorkspaceFile } from './files.js';
 import { HttpError, abortAll, activeRunFor, getRun, runningCount, startRun, stopRun, subscribe, type Run, type RunEvent } from './runner.js';
 import { deleteConversation, getConversation, initStore, listConversations } from './store.js';
@@ -307,6 +314,18 @@ async function main(): Promise<void> {
     '/estagiario/perguntar',
     asyncRoute(async (req, res) => {
       res.json({ resposta: await perguntarAoEstagiario(req.body) });
+    }),
+  );
+
+  // Tela Tickets: o que entrou no canal, e a decisão de uma pessoa sobre cada dúvida dele.
+  api.get('/tickets', (_req, res) => {
+    res.json(painelDosTickets());
+  });
+  api.post(
+    '/tickets/decidir',
+    asyncRoute(async (req, res) => {
+      await decidirTicket(req.body);
+      res.json(painelDosTickets());
     }),
   );
 

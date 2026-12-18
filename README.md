@@ -192,13 +192,15 @@ curl -X POST https://claude-server-production-bf2fccdc.up.railway.app/api/v1/age
 
 Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depois explica as tarefas para qualquer pessoa, sem termos técnicos.
 
-**Tickets** (canais de `ESTAGIARIO_TICKETS`): cada mensagem nova vira
+**Tickets** (canais de `ESTAGIARIO_TICKETS`): ele lê tudo que entra. Pergunta ele responde, conversa ele deixa passar, e cada pedido vira
 
 1. uma task na Esteira do HofOS, com o Estagiário como responsável: título, contexto, objetivo, critério de conclusão, área, prioridade, prazo (só se a pessoa disser), o pedido original, o link da conversa e os anexos;
 2. um card no kanban deste servidor, no Backlog. Nenhum agente começa sozinho: uma pessoa arrasta o card;
 3. uma confirmação na thread, com uma pergunta se faltar algo essencial.
 
-O que escreverem na thread vira comentário na task, com autor e anexos (só no HofOS: o webhook do kanban não recebe comentário). Perguntas são respondidas em vez de registradas, e conversa é ignorada.
+O que escreverem na thread e importar para a tarefa vira comentário na task, com autor e anexos (só no HofOS: o webhook do kanban não recebe comentário).
+
+**Dúvidas (tela Tickets, `/#/tickets`):** quando não tem certeza se deve responder, do que responder ou se aquilo é um pedido (opinião, promessa de prazo, reclamação, dinheiro, contrato), ele não responde nem registra. Põe 🤔 na mensagem e ela aparece na tela com o motivo e uma resposta sugerida, para alguém escolher *Responder*, *Registrar como ticket* ou *Não responder*. As últimas 12 decisões servem de exemplo para os próximos casos. A tela também lista tudo que entrou no canal, e dá para registrar o que ele deixou passar. O número no menu são as dúvidas em aberto. API: `GET /api/tickets` e `POST /api/tickets/decidir` com `{"id", "acao": "responder|registrar|ignorar", "resposta"}`.
 
 **Marcar alguém do time também abre ticket:** com `ESTAGIARIO_TIME=developers`, quando alguém marca uma pessoa do grupo `@developers` em qualquer canal em que o Estagiário esteja, ele lê a mensagem e a conversa da thread. Se for um pedido, registra igual ao canal de tickets, dizendo quem foi marcado; se for só conversa, fica em silêncio. Ele só enxerga os canais para os quais foi convidado. Marcar o grupo inteiro fica com a integração do HofOS, que já cria essas tasks; para passar isso a ele, desligue a do HofOS e use `ESTAGIARIO_TIME_GRUPO=on`.
 

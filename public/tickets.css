@@ -1,0 +1,39 @@
+/* Tela Tickets: dúvidas do Estagiário e o que entrou no canal. */
+.tk-badge {
+  margin-left: auto; min-width: 1.5em; padding: 0 .45em;
+  border-radius: 999px; background: var(--saffron); color: #1E1503;
+  font-size: .8rem; font-weight: 600; text-align: center;
+}
+.tickets-view { flex: 1; min-height: 0; overflow-y: auto; }
+.tk-dentro { max-width: 860px; margin: 0 auto; padding: 24px 24px 48px; }
+.tk-dentro h3 { margin: 0 0 12px; font-size: 1.1rem; }
+.tk-dentro h3:not(:first-child) { margin-top: 36px; }
+.tk-vazio { margin: 0; color: var(--ink-2); max-width: 60ch; }
+.tk-duvida {
+  display: grid; gap: 10px; margin-bottom: 14px; padding: 16px;
+  border: 1px solid var(--saffron); border-radius: var(--radius-md); background: var(--surface);
+}
+.tk-duvida p, .tk-linha p { margin: 0; }
+.tk-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: .88rem; color: var(--ink-2); }
+.tk-meta strong { color: var(--ink); }
+.tk-meta a, .tk-anexos a { color: var(--focus); }
+.tk-texto { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 70ch; }
+.tk-curto { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--ink-2); }
+.tk-motivo { padding: .55rem .8rem; border-radius: var(--radius-sm); background: var(--saffron-wash); color: var(--saffron-ink); }
+.tk-duvida label { font-size: .88rem; font-weight: 600; }
+.tk-duvida textarea {
+  width: 100%; resize: vertical; padding: .6rem .7rem;
+  border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--canvas);
+}
+.tk-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.tk-anexos { display: flex; flex-wrap: wrap; gap: 8px; }
+.tk-anexos img { display: block; max-height: 140px; max-width: 100%; border: 1px solid var(--rule); border-radius: var(--radius-sm); }
+.tk-erro { color: var(--crimson); }
+.tk-lista { list-style: none; margin: 0; padding: 0; }
+.tk-linha { display: grid; gap: 6px; justify-items: start; padding: 14px 0; border-top: 1px solid var(--rule); }
+.tk-titulo { font-weight: 600; }
+.tk-nota { font-size: .88rem; color: var(--ink-2); }
+.tk-situacao { padding: .05rem .5rem; border-radius: var(--radius-sm); background: var(--sunk); color: var(--ink); font-weight: 600; }
+.tk-registrado { color: var(--teal); }
+.tk-desistiu { background: var(--crimson-wash); color: var(--crimson); }
+@media (max-width: 800px) { .tk-dentro { padding: 16px 16px 40px; } }

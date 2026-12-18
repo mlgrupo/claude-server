@@ -11,9 +11,11 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/equipe.css">
+  <link rel="stylesheet" href="/tickets.css">
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" defer></script>
   <script src="/equipe.js" defer></script>
+  <script src="/tickets.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -38,6 +40,11 @@
       </div>
       <nav id="conv-list" class="conv-list" aria-label="Conversas"></nav>
       <div class="sidebar-bottom">
+        <a id="open-tickets" class="side-link" href="#/tickets">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14v3a1.5 1.5 0 0 0 0 3v3H3v-3a1.5 1.5 0 0 0 0-3z"/><path d="M12 7.5v5"/></svg>
+          Tickets
+          <span id="tickets-badge" class="tk-badge" title="Dúvidas esperando você" hidden></span>
+        </a>
         <a id="open-tarefas" class="side-link" href="#/tarefas">
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="4" height="13" rx="1"/><rect x="8" y="3.5" width="4" height="8.5" rx="1"/><rect x="13.5" y="3.5" width="4" height="11" rx="1"/></svg>
           Tarefas
@@ -115,6 +122,7 @@
       </form>
 
       <div id="team-view" class="team-view" hidden></div>
+      <div id="tickets-view" class="tickets-view" hidden></div>
 
       <div id="agents-view" class="agents-view" hidden>
         <div class="agents-inner">

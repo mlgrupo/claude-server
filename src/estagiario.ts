@@ -26,7 +26,7 @@ import {
   montarMapa,
   type Mapa,
 } from './tarefas.js';
-import { analisarNoCodex, criarTickets, quadroPorWebhook, type Tickets } from './tickets.js';
+import { ACOES, analisarNoCodex, criarTickets, lerNoCodex, quadroPorWebhook, type Acao, type Tickets } from './tickets.js';
 
 // ---------------------------------------------------------------------------
 // O que ele sabe: o mapa, com validade
@@ -127,7 +127,8 @@ LIMITES
 FORMATO DA SAÍDA
 - "responder": false somente quando a mensagem claramente não é para você (pessoas conversando entre si); nesse caso deixe "resposta" vazia.
 - "resposta": o texto para o Slack.
-- "consultar": códigos de tarefas que você precisa abrir, ou lista vazia.`;
+- "consultar": códigos de tarefas que você precisa abrir, ou lista vazia.
+- "duvida": se você não tem certeza de que a resposta está certa, ou de que deveria responder (a informação não está nas tarefas, pedem opinião, decisão ou promessa de prazo, assunto delicado), diga o motivo em uma frase simples. Senão, vazio. Mesmo com dúvida, escreva em "resposta" o que você responderia.`;
 }
 
 const ESQUEMA = {
@@ -136,8 +137,9 @@ const ESQUEMA = {
     responder: { type: 'boolean' },
     resposta: { type: 'string' },
     consultar: { type: 'array', items: { type: 'string' } },
+    duvida: { type: 'string' },
   },
-  required: ['responder', 'resposta', 'consultar'],
+  required: ['responder', 'resposta', 'consultar', 'duvida'],
   additionalProperties: false,
 };
 
@@ -155,6 +157,7 @@ interface Saida {
   responder: boolean;
   resposta: string;
   consultar: string[];
+  duvida?: string;
 }
 
 export type Pensar = (sistema: string, prompt: string) => Promise<Saida>;
@@ -166,6 +169,7 @@ export const pensarNoCodex: Pensar = async (sistema, prompt) => {
     responder: s.responder !== false,
     resposta: s.resposta,
     consultar: Array.isArray(s.consultar) ? s.consultar.filter((c): c is string => typeof c === 'string') : [],
+    duvida: typeof s.duvida === 'string' ? s.duvida : '',
   };
 };
 
@@ -177,9 +181,12 @@ function horaDeBrasilia(ms: number): string {
   return new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 }
 
+function formatar(texto: string, links: Map<string, string>): string {
+  return escreverTexto(texto, links, CODIGO_DE_TAREFA).replaceAll(CANAL_DE_TICKETS, `<#${config.estagiarioTickets[0]}>`);
+}
+
 export function criarEstagiario(fonte: FonteDeTarefas, pensar: Pensar = pensarNoCodex, nome = config.estagiarioNome) {
-  /** Null: a mensagem não era para ele. */
-  async function responder(p: Pergunta): Promise<string | null> {
+  async function pensarNaResposta(p: Pergunta): Promise<{ saida: Saida; links: Map<string, string> }> {
     const mapa = await fonte.mapa();
     const agora = Date.now();
     const pessoa = acharPessoa(p, mapa);
@@ -219,15 +226,24 @@ export function criarEstagiario(fonte: FonteDeTarefas, pensar: Pensar = pensarNo
     if (saida.responder && (await abrir(codigosEm(saida.consultar.join(' '))))) {
       saida = await pensar(instrucoes(nome), montar());
     }
-    if (!saida.responder || !saida.resposta.trim()) return null;
-
-    const links = new Map([...mapa.abertas, ...mapa.entregues].filter((t) => t.url).map((t) => [t.codigo, t.url]));
-    return escreverTexto(saida.resposta, links, CODIGO_DE_TAREFA).replaceAll(CANAL_DE_TICKETS, `<#${config.estagiarioTickets[0]}>`);
+    return { saida, links: new Map([...mapa.abertas, ...mapa.entregues].filter((t) => t.url).map((t) => [t.codigo, t.url])) };
   }
-  return { responder };
+
+  return {
+    /** Null: a mensagem não era para ele. */
+    async responder(p: Pergunta): Promise<string | null> {
+      const { saida, links } = await pensarNaResposta(p);
+      return saida.responder && saida.resposta.trim() ? formatar(saida.resposta, links) : null;
+    },
+    /** A resposta ainda sem formato, com a dúvida dele: no canal de tickets, quem tem dúvida não responde. */
+    async avaliar(p: Pergunta): Promise<{ resposta: string; duvida: string }> {
+      const { saida } = await pensarNaResposta(p);
+      return { resposta: saida.resposta.trim(), duvida: saida.duvida?.trim() || (saida.responder ? '' : 'Não sei se esta pergunta é para mim.') };
+    },
+  };
 }
 
-export type Estagiario = ReturnType<typeof criarEstagiario>;
+export type Estagiario = Pick<ReturnType<typeof criarEstagiario>, 'responder'>;
 
 // ---------------------------------------------------------------------------
 // Slack: quais mensagens são para ele
@@ -327,14 +343,31 @@ export function criarAtendimento(
     return conhecidos;
   }
 
-  /** Registra a mensagem do canal de tickets. Devolve false se ela também espera uma resposta dele. */
-  async function registrar(ev: EventoDoSlack, eu: string, canalComGenteDeFora: boolean): Promise<boolean> {
+  /** A mensagem como os tickets guardam: texto legível, nomes e a conversa da thread até ela. */
+  async function montarMensagem(ev: EventoDoSlack, eu: string, nome: string, nomes = new Map([[eu, config.estagiarioNome], [ev.user as string, nome]])) {
+    const { channel: canal, ts } = ev as Required<Pick<EventoDoSlack, 'channel' | 'ts'>>;
+    const thread = ev.thread_ts && ev.thread_ts !== ts ? ev.thread_ts : undefined;
+    const anteriores = thread ? await slack.contexto(canal, ts, thread).catch(() => []) : [];
+    await nomesDe([ev.text ?? '', ...anteriores.flatMap((m) => [m.user ? `<@${m.user}>` : '', m.text ?? ''])], nomes);
+    return {
+      nomes,
+      anteriores,
+      mensagem: {
+        ts,
+        nome,
+        texto: lerTexto(ev.text ?? '', nomes),
+        arquivos: ev.files ?? [],
+        conversa: anteriores.map((m) => `${nomes.get(m.user ?? '') ?? 'alguém'}: ${lerTexto(m.text ?? '', nomes).slice(0, 2_000)}`),
+      },
+      thread,
+    };
+  }
+
+  /** Tudo que entra no canal de tickets (e na thread de um ticket, em qualquer canal) passa por aqui. */
+  async function registrar(ev: EventoDoSlack, eu: string, canalComGenteDeFora: boolean): Promise<void> {
     const { channel: canal, ts, user: usuario } = ev as Required<Pick<EventoDoSlack, 'channel' | 'ts' | 'user'>>;
-    const raiz = ev.thread_ts && ev.thread_ts !== ts ? `${canal}:${ev.thread_ts}` : undefined;
-    // Thread que não é de ticket segue as regras de qualquer canal.
-    if (raiz && !tickets?.tem(raiz)) return false;
     const chave = `ticket:${canal}:${ts}`;
-    if (!tickets || vistas.tem(chave)) return true;
+    if (!tickets || vistas.tem(chave)) return;
     vistas.guardar(chave);
     await slack.reagir(canal, ts, true).catch(() => undefined);
     try {
@@ -342,21 +375,15 @@ export function criarAtendimento(
       const perfil = await slack.perfil(usuario).catch(() => ({ nome: 'alguém da equipe', daEquipe: true }));
       if (!perfil.daEquipe || canalComGenteDeFora) {
         await slack.responder(canal, 'Só consigo registrar tickets da equipe da Reconecta, em canais sem gente de fora.', ev.thread_ts ?? ts);
-        return true;
+        return;
       }
-      const bruto = ev.text ?? '';
-      const mensagem = {
-        ts,
-        nome: perfil.nome,
-        texto: lerTexto(bruto, await nomesDe([bruto], new Map([[eu, config.estagiarioNome], [usuario, perfil.nome]]))),
-        arquivos: ev.files ?? [],
-      };
-      if (raiz) await tickets.completar(raiz, mensagem);
-      else await tickets.abrir({ canal, ...mensagem });
+      const { mensagem, thread } = await montarMensagem(ev, eu, perfil.nome);
+      const raiz = `${canal}:${thread}`;
+      if (thread && tickets.tem(raiz)) await tickets.completar(raiz, mensagem);
+      else await tickets.abrir({ canal, thread, ...mensagem });
     } finally {
       await slack.reagir(canal, ts, false).catch(() => undefined);
     }
-    return !(raiz && ev.text?.includes(`<@${eu}>`));
   }
 
   /** Pessoas do time marcadas na mensagem, fora quem escreveu. Vazio: não é uma marcação que ele registra. */
@@ -380,23 +407,15 @@ export function criarAtendimento(
     vistas.guardar(chave);
     const perfil = await slack.perfil(usuario);
     if (!perfil.daEquipe) return;
-    const thread = ev.thread_ts && ev.thread_ts !== ts ? ev.thread_ts : undefined;
-    const anteriores = thread ? await slack.contexto(canal, ts, thread).catch(() => []) : [];
-    const nomes = await nomesDe(
-      [ev.text ?? '', ...anteriores.flatMap((m) => [m.user ? `<@${m.user}>` : '', m.text ?? ''])],
-      new Map([[eu, config.estagiarioNome], [usuario, perfil.nome]]),
-    );
+    const { mensagem, anteriores, nomes, thread } = await montarMensagem(ev, eu, perfil.nome);
     await tickets.abrir({
+      ...mensagem,
       canal,
-      ts,
       thread,
-      nome: perfil.nome,
-      texto: lerTexto(ev.text ?? '', nomes),
       // "Consegue ver isso?": o print costuma estar numa mensagem anterior da thread.
-      arquivos: [...(ev.files ?? []), ...anteriores.flatMap((m) => m.files ?? [])],
+      arquivos: [...mensagem.arquivos, ...anteriores.flatMap((m) => m.files ?? [])],
       // Falaram com ele ("@Estagiário registra isso pro @Gabriel"): vale como no canal de tickets.
       marcados: paraEle ? undefined : marcados.map((m) => lerTexto(m, nomes).replace(/^@/, '')),
-      conversa: anteriores.map((m) => `${nomes.get(m.user ?? '') ?? 'alguém'}: ${lerTexto(m.text ?? '', nomes).slice(0, 2_000)}`),
     });
   }
 
@@ -406,16 +425,17 @@ export function criarAtendimento(
     // Thread que já virou ticket continua sendo registrada, em qualquer canal.
     const emTicket = ev.channel_type !== 'im' && ev.thread_ts !== undefined && tickets?.tem(`${ev.channel}:${ev.thread_ts}`) === true;
     if (noCanalDeTickets || emTicket) {
-      if (noCanalDeTickets && !podeSerTicket(ev, eu)) return;
-      if (podeSerTicket(ev, eu) && (await registrar(ev, eu, canalComGenteDeFora))) return;
-    } else if (ev.channel_type !== 'im' && !canalComGenteDeFora && (ev.type === 'app_mention' || podeSerTicket(ev, eu))) {
+      // O app_mention da mesma mensagem cai fora aqui: quem conta é o message.
+      if (podeSerTicket(ev, eu)) await registrar(ev, eu, canalComGenteDeFora);
+      return;
+    }
+    if (ev.channel_type !== 'im' && !canalComGenteDeFora && (ev.type === 'app_mention' || podeSerTicket(ev, eu))) {
       const marcados = await marcadosDoTime(ev);
       // A mesma mensagem chega como app_mention e como message: só a segunda registra.
       if (marcados.length && ev.type === 'app_mention') return;
       if (marcados.length) return registrarMarcacao(ev, eu, marcados, ev.text?.includes(`<@${eu}>`) === true);
     }
-    // No canal de tickets, o que sobrou aqui é thread de pergunta: ele acompanha sem precisar ser marcado.
-    const modo = comoResponder(ev, eu, [...opcoes.canaisLivres, ...canaisDeTickets], (t) => threads.tem(t));
+    const modo = comoResponder(ev, eu, opcoes.canaisLivres, (t) => threads.tem(t));
     if (!modo) return;
     const { channel: canal, ts, user: usuario, text: texto } = ev as Required<Pick<EventoDoSlack, 'channel' | 'ts' | 'user' | 'text'>>;
     const chave = `${canal}:${ts}`;
@@ -446,7 +466,6 @@ export function criarAtendimento(
           texto: lerTexto(texto, nomes),
           nome: perfil.nome,
           email: perfil.email,
-          codigo: ev.thread_ts ? tickets?.codigo(`${canal}:${ev.thread_ts}`) : undefined,
           conversa: anteriores.map((m) => `${nomes.get(m.user ?? '') ?? 'alguém'}: ${lerTexto(m.text ?? '', nomes).slice(0, 1_000)}`),
         });
         if (resposta) await falar(resposta);
@@ -518,7 +537,7 @@ function agendarResumo(agenda: { canal: string; minutos: number }, slack: Slack,
 // ---------------------------------------------------------------------------
 
 let fonte: FonteDeTarefas | undefined;
-let estagiario: Estagiario | undefined;
+let estagiario: ReturnType<typeof criarEstagiario> | undefined;
 let atender: ReturnType<typeof criarAtendimento> | undefined;
 let tickets: Tickets | undefined;
 
@@ -543,14 +562,12 @@ export function iniciarEstagiario(): void {
       hofos: (usar) => comHofOS(hofosMcpUrl, hofosMcpToken, usar),
       mapa: () => aFonte.mapa(),
       analisar: analisarNoCodex,
+      ler: lerNoCodex,
       ...(tokenDoKanban && projeto ? { quadro: quadroPorWebhook(config.estagiarioKanbanUrl, tokenDoKanban, projeto) } : {}),
       responsavel: config.estagiarioResponsavel,
       pasta: path.join(config.appDir, 'tickets'),
-      aoPerguntar: async (t) => {
-        const resposta = await quemResponde.responder({ texto: t.texto, nome: t.nome, conversa: t.conversa }).catch(desculpa);
-        if (resposta) await slack.responder(t.canal, resposta, t.thread ?? t.ts);
-      },
-      formatar: (texto, links) => escreverTexto(texto, links, CODIGO_DE_TAREFA),
+      perguntar: (p) => quemResponde.avaliar(p),
+      formatar,
     });
     if (!tokenDoKanban || !projeto) console.warn('[estagiario] tickets só no HofOS: faltam ESTAGIARIO_KANBAN_TOKEN e ESTAGIARIO_KANBAN_PROJETO.');
     tickets.iniciar().catch((err: Error) => console.error('[tickets] não iniciou:', err.message));
@@ -577,6 +594,18 @@ export function estadoDoEstagiario() {
     resumo: lerAgenda(config.estagiarioResumo) ? config.estagiarioResumo : null,
     mapa: fonte?.estado() ?? null,
   };
+}
+
+/** A tela Tickets: o que entrou no canal e as dúvidas que esperam uma decisão. */
+export function painelDosTickets() {
+  return { ligado: tickets !== undefined, nome: config.estagiarioNome, resumo: tickets?.estado() ?? null, mensagens: tickets?.lista() ?? [] };
+}
+
+export async function decidirTicket(corpo: unknown): Promise<void> {
+  const b = (corpo && typeof corpo === 'object' ? corpo : {}) as Record<string, unknown>;
+  if (!tickets) throw new ErroDeAgente(503, 'estagiario_desligado', 'o canal de tickets não está configurado');
+  if (!ACOES.includes(b.acao as Acao)) throw new ErroDeAgente(400, 'pedido_invalido', `"acao" precisa ser uma destas: ${ACOES.join(', ')}`);
+  await tickets.decidir(String(b.id ?? ''), b.acao as Acao, typeof b.resposta === 'string' ? b.resposta.slice(0, 4_000) : '');
 }
 
 /** A mesma resposta do Slack, por HTTP. */

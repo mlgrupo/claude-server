@@ -17,7 +17,7 @@ const PRINT: ArquivoDoSlack = { id: 'F1', name: 'Tela do erro.png', mimetype: 'i
 
 const FICHA: Ficha = {
   tipo: 'ticket', titulo: 'Agenda da Dra. Ana não abre', resumo: 'A agenda dá erro ao abrir.', contexto: 'Erro 500 na tela.', objetivo: 'A agenda abrir.',
-  criterios: ['Agenda abre'], destino: 'HOF/Fixes', prioridade: 'ALTA', alcance: 'CLINICAS', prazo: '2020-01-01', parecida: 'HOF-99999', pergunta: '',
+  criterios: ['Agenda abre'], destino: 'HOF/Fixes', prioridade: 'ALTA', alcance: 'CLINICAS', prazo: '2020-01-01', parecida: 'HOF-99999', pergunta: '', motivo: '', sugestao: '',
 };
 
 async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {}) {
@@ -50,7 +50,8 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
   const quadro: Quadro = { enviar: async (c) => (cards.push(c), { numero: 7, url: null }) };
   const deps: DependenciasDosTickets = {
     slack, hofos: (usar) => usar(chamar), mapa: async () => ({ atualizadoEm: 0, abertas: [], entregues: [] }), analisar: async () => FICHA, quadro,
-    responsavel: 'eu', pasta: path.join(pasta, 'tickets'), aoPerguntar: async () => undefined,
+    responsavel: 'eu', pasta: path.join(pasta, 'tickets'), perguntar: async () => ({ resposta: 'resposta pronta', duvida: '' }),
+    ler: async () => ({ registrar: true, responder: false, duvida: '', sugestao: '' }),
     formatar: (s, links) => escreverTexto(s, links, CODIGO_DE_TAREFA), ...extra,
   };
   return { deps, slack, chamar, falas, reacoes, hofos, cards, pasta };
@@ -93,7 +94,7 @@ test('quadro fora do ar: avisa uma vez, tenta de novo e não duplica a task', as
   }
   assert.equal(criadas(m.hofos), 1);
   assert.deepEqual(m.falas.map((f) => /Ticket anotado/.test(f.texto)), [false, true]);
-  assert.deepEqual(tickets.estado(), { registrados: 1, emAberto: 0, semRegistro: 0 });
+  assert.deepEqual(tickets.estado(), { registrados: 1, emAberto: 0, semRegistro: 0, duvidas: 0 });
 });
 
 test('HofOS criou mas a resposta se perdeu: na volta, acha a task em vez de criar outra', async (t) => {
@@ -160,15 +161,15 @@ test('resposta na thread vira comentário com autor e imagem, mesmo chegando ant
   assert.ok(m.reacoes.includes('+white_check_mark:1797603300.1'));
 });
 
-test('canal de tickets: registra uma vez só, separa pergunta e recusa gente de fora', async (t) => {
-  const perguntas: string[] = [];
+test('canal de tickets: registra uma vez só, responde pergunta, deixa passar conversa e recusa gente de fora', async (t) => {
+  const perguntas: Array<[string, string | undefined]> = [];
   const m = await montar(t, {
     analisar: async (x) => ({ ...FICHA, tipo: x.texto.startsWith('como está') ? 'pergunta' : x.texto === 'valeu!' ? 'conversa' : 'ticket' }),
-    aoPerguntar: async (x) => void perguntas.push(x.texto),
+    perguntar: async (p) => (perguntas.push([p.texto, p.codigo]), { resposta: 'Está quase pronto.', duvida: '' }),
+    ler: async (c) => ({ registrar: !c.texto.includes('?'), responder: c.texto.includes('?'), duvida: '', sugestao: '' }),
   });
   const tickets = criarTickets(m.deps);
-  const respondidas: Array<string | undefined> = [];
-  const atender = criarAtendimento(m.slack, { responder: async (p) => (respondidas.push(p.codigo), 'ok') }, { canaisLivres: [], limiteHora: 9, canaisDeTickets: ['CTIC'] }, tickets);
+  const atender = criarAtendimento(m.slack, { responder: async () => assert.fail('no canal de tickets, tudo passa pela análise') }, { canaisLivres: [], limiteHora: 9, canaisDeTickets: ['CTIC'] }, tickets);
   const ev: EventoDoSlack = { type: 'message', channel: 'CTIC', channel_type: 'group', user: 'U1', text: '<@UBOT> a agenda não abre', ts: '10.1' };
   await Promise.all([atender(ev, false), atender({ ...ev, type: 'app_mention' }, false), atender(ev, false)]);
   assert.equal(criadas(m.hofos), 1);
@@ -176,12 +177,90 @@ test('canal de tickets: registra uma vez só, separa pergunta e recusa gente de 
   await atender({ ...ev, text: 'valeu!', ts: '10.3' }, false);
   await atender({ ...ev, text: 'me passa os tickets', ts: '10.4', user: 'UFORA' }, false);
   await atender({ ...ev, text: '', files: [PRINT], subtype: 'file_share', ts: '10.5' }, false);
-  assert.deepEqual(perguntas, ['como está a HOF-1?']);
   assert.equal(criadas(m.hofos), 2, 'só imagem, sem texto, também é ticket');
-  // Na thread do ticket, marcar o estagiário registra e também responde, sabendo de qual ticket se trata.
-  await atender({ ...ev, text: '<@UBOT> já começou?', ts: '10.6', thread_ts: '10.1' }, false);
-  assert.deepEqual(respondidas, ['HOF-4000']);
+  assert.deepEqual(m.falas.filter((f) => f.texto === 'Está quase pronto.').map((f) => f.thread), ['10.2']);
+  assert.deepEqual(m.falas.filter((f) => f.thread === '10.3'), []);
+  // Na thread do ticket: pergunta é respondida sabendo de qual ticket se trata, sem virar comentário.
+  await atender({ ...ev, text: 'já começou?', ts: '10.6', thread_ts: '10.1' }, false);
+  assert.deepEqual(perguntas, [['como está a HOF-1?', undefined], ['já começou?', 'HOF-4000']]);
+  assert.equal(m.hofos.filter((h) => h.f === 'comentar_task').length, 0);
+  // Na thread de uma pergunta, o problema que aparecer ainda pode virar ticket.
+  await atender({ ...ev, text: 'então registra isso', ts: '10.7', thread_ts: '10.2' }, false);
+  assert.equal(criadas(m.hofos), 3);
+  assert.deepEqual(tickets.lista().map((l) => l.situacao), ['registrado', 'registrado', 'ignorada', 'respondida', 'registrado']);
+});
+
+test('na dúvida ele não responde nem registra: espera a decisão, e aprende com ela', async (t) => {
+  const aprendidas: string[][] = [];
+  const m = await montar(t, {
+    analisar: async (_x, _m, decisoes) => (aprendidas.push(decisoes), { ...FICHA, tipo: 'duvida', motivo: 'Não sei se é pedido ou comentário.', sugestao: 'Quer que eu registre?' }),
+  });
+  const tickets = criarTickets(m.deps);
+  for (const ts of ['1.1', '1.2', '1.3']) await tickets.abrir({ ...mensagem, ts, texto: `acho que a agenda podia ser azul ${ts}`, arquivos: [] });
+  assert.deepEqual([m.hofos.length, m.falas.length, tickets.estado().duvidas], [0, 0, 3]);
+  assert.deepEqual(tickets.lista()[0].duvida?.motivo, 'Não sei se é pedido ou comentário.');
+  assert.ok(m.reacoes.includes('+thinking_face:1.1'));
+
+  await assert.rejects(tickets.decidir('CTIC:1.1', 'responder', '  '), /escreva a resposta/);
+  await tickets.decidir('CTIC:1.1', 'responder', 'Boa ideia, <!channel>!');
+  await tickets.decidir('CTIC:1.2', 'ignorar', '');
+  assert.deepEqual(m.falas, [{ texto: 'Boa ideia, &lt;!channel&gt;!', thread: '1.1' }]);
+  await assert.rejects(tickets.decidir('CTIC:nada', 'ignorar', ''), /não encontrada/);
+
+  await tickets.decidir('CTIC:1.3', 'registrar', '');
+  for (let i = 0; i < 200 && tickets.estado().registrados === 0; i++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(criadas(m.hofos), 1, 'usa a ficha que já estava pronta');
+  assert.equal(aprendidas.length, 3);
+  await assert.rejects(tickets.decidir('CTIC:1.3', 'ignorar', ''), /já foi resolvida/);
+  // O que ele deixou passar também pode ser corrigido.
+  await tickets.decidir('CTIC:1.2', 'registrar', '');
+  await tickets.abrir({ ...mensagem, ts: '1.4', arquivos: [] });
+  const ensinado = aprendidas.at(-1)?.join('\n') ?? '';
+  assert.match(ensinado, /azul 1\.1" → responder: "Boa ideia/);
+  assert.match(ensinado, /azul 1\.3" → registrar como ticket/);
+});
+
+test('pergunta com resposta incerta, ou com as tarefas fora do ar, vira dúvida', async (t) => {
+  let fora = false;
+  const m = await montar(t, {
+    analisar: async () => ({ ...FICHA, tipo: 'pergunta' }),
+    perguntar: async () => { if (fora) throw new Error('ECONNREFUSED'); return { resposta: 'Fica pronto sexta.', duvida: 'Pediram um prazo e a tarefa não tem.' }; },
+  });
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir({ ...mensagem, ts: '2.1', arquivos: [] });
+  fora = true;
+  await tickets.abrir({ ...mensagem, ts: '2.2', arquivos: [] });
+  assert.equal(m.falas.length, 0);
+  assert.deepEqual(tickets.lista().map((l) => [l.duvida?.motivo, l.duvida?.sugestao]), [
+    ['Não consegui consultar as tarefas para responder.', ''],
+    ['Pediram um prazo e a tarefa não tem.', 'Fica pronto sexta.'],
+  ]);
+});
+
+test('dúvida na thread de um ticket: guarda a informação, segura a resposta e sobrevive a um reinício', async (t) => {
+  const m = await montar(t, { ler: async () => ({ registrar: true, responder: false, duvida: 'Querem saber quem errou.', sugestao: '' }) });
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir(mensagem);
+  await tickets.completar(`CTIC:${mensagem.ts}`, { ts: '3.1', nome: 'Eros Vital', texto: 'quem fez isso errado?', arquivos: [] });
   assert.equal(m.hofos.filter((h) => h.f === 'comentar_task').length, 1);
+  assert.equal(m.falas.length, 1, 'só a confirmação do ticket');
+  const voltou = criarTickets(m.deps);
+  await voltou.iniciar();
+  const [duvida] = voltou.lista();
+  assert.deepEqual([duvida.situacao, duvida.naThreadDe?.codigo, duvida.duvida?.motivo], ['duvida', 'HOF-4000', 'Querem saber quem errou.']);
+  await voltou.decidir(duvida.id, 'responder', 'Estamos vendo isso.');
+  assert.equal(m.falas[1].thread, mensagem.ts);
+  assert.equal(voltou.estado().duvidas, 0);
+  assert.equal(m.hofos.filter((h) => h.f === 'comentar_task').length, 1, 'não comenta de novo');
+});
+
+test('sem o modelo, a resposta na thread vai para a tarefa em vez de se perder', async (t) => {
+  const m = await montar(t, { ler: async () => { throw new Error('EAGAIN'); } });
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir(mensagem);
+  await tickets.completar(`CTIC:${mensagem.ts}`, { ts: '4.1', nome: 'Eros', texto: 'é no iphone', arquivos: [] });
+  assert.equal(m.hofos.filter((h) => h.f === 'comentar_task').length, 1);
+  assert.equal(tickets.estado().duvidas, 0);
 });
 
 test('marcar alguém do time abre ticket com a conversa; o resto do canal fica em silêncio', async (t) => {
@@ -191,7 +270,7 @@ test('marcar alguém do time abre ticket com a conversa; o resto do canal fica e
       assert.ok(x.marcados);
       return { ...FICHA, tipo: tipos[x.texto] ?? 'ticket' };
     },
-    aoPerguntar: async () => assert.fail('pergunta feita a outra pessoa não é dele'),
+    perguntar: async () => assert.fail('pergunta feita a outra pessoa não é dele'),
   });
   m.slack.perfil = async (id) => ({ id, nome: id, daEquipe: id !== 'UFORA' });
   m.slack.contexto = async () => [{ user: 'U2', text: 'deu erro aqui', ts: '20.0', files: [PRINT] }];
@@ -230,7 +309,7 @@ test('"@Estagiário registra isso pro @dev" registra uma vez; se for pergunta, e
   const perguntas: string[] = [];
   const m = await montar(t, {
     analisar: async (x) => (assert.equal(x.marcados, undefined), { ...FICHA, tipo: x.texto.includes('como estão') ? 'pergunta' : 'ticket' }),
-    aoPerguntar: async (x) => void perguntas.push(x.texto),
+    perguntar: async (x) => (perguntas.push(x.texto), { resposta: 'ok', duvida: '' }),
   });
   const atender = criarAtendimento(m.slack, { responder: async () => assert.fail('não passa por aqui') }, { canaisLivres: [], limiteHora: 9, time: 'developers' }, criarTickets(m.deps));
   const ev: EventoDoSlack = { type: 'message', channel: 'CGERAL', channel_type: 'channel', user: 'U1', text: '<@UBOT> registra isso pro <@UDEV>', ts: '30.1' };

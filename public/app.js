@@ -357,6 +357,7 @@ function route() {
   if (location.hash === '#/terminal') return showTerminal();
   if (location.hash === '#/agentes') return showAgents();
   if (location.hash === '#/contas') return showAccounts();
+  if (location.hash === '#/tickets') return telaDeTickets.abrir();
   if (state.view !== 'chat') {
     setView('chat');
     $('#conv-title').textContent = 'Nova conversa';
@@ -681,6 +682,9 @@ function setView(view) {
   $('#term-keys').hidden = !(isTerm && coarse);
   $('#agents-view').hidden = !isAgents;
   $('#accounts-view').hidden = !isAccounts;
+  $('#tickets-view').hidden = view !== 'tickets';
+  $('#open-tickets').classList.toggle('active', view === 'tickets');
+  if (view === 'tickets') $('#conv-title').textContent = 'Tickets';
   $('#open-term').classList.toggle('active', isTerm);
   $('#open-accounts').classList.toggle('active', isAccounts);
   if (isTerm) $('#conv-title').textContent = 'Terminal';
@@ -995,6 +999,7 @@ function showLogin() {
   termDisconnect();
   closeAgentsStream();
   equipe.desligar();
+  telaDeTickets.desligar();
   $('#app').hidden = true;
   $('#login').hidden = false;
   $('#password').focus();
@@ -1004,6 +1009,7 @@ async function showApp() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   equipe.ligar();
+  telaDeTickets.ligar();
   await refreshList();
   route();
   if (state.view === 'chat') $('#input').focus();
@@ -1097,6 +1103,7 @@ $('#open-term').addEventListener('click', closeNav);
 $('#open-accounts').addEventListener('click', closeNav);
 $('#open-tarefas').addEventListener('click', closeNav);
 $('#open-projetos').addEventListener('click', closeNav);
+$('#open-tickets').addEventListener('click', closeNav);
 $('#term-kill').addEventListener('click', () => {
   if (!confirm('Encerrar o terminal? Os comandos que estiverem rodando nele serão finalizados.')) return;
   term.killing = true;
