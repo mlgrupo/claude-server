@@ -133,7 +133,7 @@ Como registrar:
    tags: [tag1, tag2]
    atualizado: ${today()}
    ---
-   Contexto → solução → como aplicar da próxima vez.
+   Contexto → solução → como aplicar da próxima vez. Cite as notas relacionadas com [[slug]] (ou [[Nome da nota]] de um projeto): é isso que liga os pontos no mapa do Cérebro.
 4. Mantenha ${B}/INDEX.md com uma linha por nota — \`- [Título](notas/slug.md) — quando usar\` — agrupadas por tema. Máximo ~150 linhas; se passar disso, funda notas parecidas.
 5. Acrescente uma linha em ${B}/diario.md: \`- ${today()} — <tarefa em poucas palavras> → <resultado>\`.
 

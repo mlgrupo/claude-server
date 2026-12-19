@@ -398,24 +398,10 @@ g.boneco.ativo { animation: digita-cena .8s steps(1) infinite; }
 
 /* ---------- Cérebro ---------- */
 dialog::backdrop { background: var(--shade); }
-.brain { width: min(1040px, calc(100vw - 32px)); height: min(760px, calc(100dvh - 32px)); padding: 0; border: 0; border-radius: 20px; background: var(--surface); color: var(--ink); }
-.brain[open] { display: flex; flex-direction: column; }
-.brain-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 14px 14px 22px; border-bottom: 1px solid var(--rule); }
-.brain-head h2 { margin: 0; font-size: 1.35rem; font-weight: 800; letter-spacing: -.02em; }
-.brain-back { display: none; }
-.brain-dir { flex: 1; min-width: 0; margin: 0; font-size: .88rem; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brain-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
-.brain-nav { overflow-y: auto; overscroll-behavior: contain; padding: 14px 12px; background: var(--sunk); }
-.brain-nav h3 { font-size: 1rem; margin: .4rem .5rem .5rem; }
-.brain-files, .brain-history { margin: 0 0 1.4rem; padding: 0; list-style: none; }
-.brain-files button { width: 100%; text-align: left; border: 0; background: transparent; padding: .45rem .6rem; border-radius: var(--radius-sm); font-size: .93rem; overflow-wrap: anywhere; }
-.brain-files button.active { background: var(--surface); font-weight: 600; }
-@media (hover: hover) { .brain-files button:hover { background: var(--surface); } }
+.brain-history { margin: 0; padding: 0; list-style: none; }
 .brain-history li { position: relative; padding: 0 .5rem .8rem 1.5rem; font-size: .9rem; line-height: 1.45; }
 .brain-history li::before { content: ""; position: absolute; left: .5rem; top: .4rem; width: 8px; height: 8px; border-radius: 2px; background: var(--saffron); }
 .brain-history time { display: block; color: var(--ink-2); font-size: .82rem; }
-.brain-view { overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px; max-width: 80ch; }
-.brain-view .front { font-family: var(--mono); font-size: .8rem; color: var(--ink-2); background: var(--sunk); padding: .6rem .8rem; border-radius: var(--radius-sm); white-space: pre-wrap; margin-bottom: 16px; }
 
 /* ---------- Folha que sobe de baixo (Mais, Mover) ---------- */
 .folha {
@@ -511,17 +497,6 @@ dialog::backdrop { background: var(--shade); }
   .acct-row:not(.active) { padding: 12px; }
   .acct-del { width: 44px; }
 
-  /* Cérebro: a lista numa tela, a nota em outra */
-  .brain { inset: var(--topo) 0 0; width: 100%; max-width: none; height: auto; max-height: none; margin: 0; border-radius: 22px 22px 0 0; }
-  .brain-head { padding: 6px 8px 6px 18px; }
-  .brain-body { grid-template-columns: minmax(0, 1fr); }
-  .brain-nav { padding: 14px 10px calc(14px + var(--base)); }
-  .brain-files button { min-height: 46px; font-size: 1rem; }
-  .brain-view { display: none; padding: 18px 18px calc(18px + var(--base)); }
-  .brain.lendo .brain-nav { display: none; }
-  .brain.lendo .brain-view { display: block; }
-  .brain.lendo .brain-head { padding-left: 8px; }
-  .brain.lendo .brain-back { display: inline-grid; }
 }
 /* Deitado sobra pouca altura: sai a ilustração, ficam os campos. */
 @media (max-height: 480px) and (max-width: 1000px) {

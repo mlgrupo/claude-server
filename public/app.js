@@ -48,7 +48,8 @@ function renderMd(text) {
     if (!mdHooked) {
       // Links (inclusive arquivos em /api/files/raw) abrem em nova aba para não sair do chat.
       DOMPurify.addHook('afterSanitizeAttributes', (node) => {
-        if (node.tagName === 'A' && node.getAttribute('href')) {
+        // Os que levam a outra tela daqui (#/…) ficam na mesma aba.
+        if (node.tagName === 'A' && node.getAttribute('href') && !node.getAttribute('href').startsWith('#')) {
           node.setAttribute('target', '_blank');
           node.setAttribute('rel', 'noopener noreferrer');
         }
@@ -363,6 +364,7 @@ function route() {
   if (location.hash === '#/agentes') return showAgents();
   if (location.hash === '#/contas') return showAccounts();
   if (location.hash === '#/tickets') return telaDeTickets.abrir();
+  if (telaDoCerebro.rota(location.hash)) return;
   if (state.view !== 'chat') {
     setView('chat');
     $('#conv-title').textContent = 'Nova conversa';
@@ -408,62 +410,10 @@ function autosize() {
   t.style.height = `${Math.min(t.scrollHeight + 2, window.innerHeight * 0.4)}px`;
 }
 
-// ---------------------------------------------------------------- Cérebro
+// ---------------------------------------------------------------- Notas do Cérebro (a tela está em cerebro.js)
 function splitFrontmatter(text) {
   const m = text.match(/^---\n([\s\S]*?)\n---\n?/);
   return m ? { front: m[1], body: text.slice(m[0].length) } : { front: '', body: text };
-}
-
-async function openBrainFile(path, btn) {
-  for (const b of document.querySelectorAll('.brain-files button')) b.classList.toggle('active', b === btn);
-  $('#brain').classList.add('lendo'); // no celular, a nota toma o lugar da lista
-  const view = $('#brain-view');
-  try {
-    const { content } = await api(`/brain/file?path=${encodeURIComponent(path)}`);
-    const { front, body } = splitFrontmatter(content);
-    view.replaceChildren();
-    if (front) view.append(el('div', 'front', front));
-    const md = el('div');
-    md.innerHTML = renderMd(body);
-    view.append(md);
-    view.scrollTop = 0;
-  } catch (err) {
-    view.textContent = err.message;
-  }
-}
-
-async function openBrain() {
-  const dlg = $('#brain');
-  dlg.classList.remove('lendo');
-  dlg.showModal();
-  try {
-    const data = await api('/brain');
-    $('#brain-dir').textContent = data.dir;
-    const files = $('#brain-files');
-    files.replaceChildren();
-    for (const f of data.files) {
-      const li = el('li');
-      const b = el('button', null, f.path);
-      b.type = 'button';
-      b.onclick = () => openBrainFile(f.path, b);
-      li.append(b);
-      files.append(li);
-    }
-    const hist = $('#brain-history');
-    hist.replaceChildren();
-    if (!data.history.length) hist.append(el('li', 'muted', 'Nenhum aprendizado registrado ainda.'));
-    for (const h of data.history) {
-      const li = el('li');
-      const t = el('time', null, new Date(h.date).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }));
-      t.dateTime = h.date;
-      li.append(t, document.createTextNode(h.message.replace(/^aprendizado:\s*/, '')));
-      hist.append(li);
-    }
-    const index = [...files.querySelectorAll('button')].find((b) => b.textContent === 'INDEX.md');
-    if (index && !telaPequena.matches) openBrainFile('INDEX.md', index);
-  } catch (err) {
-    $('#brain-view').textContent = err.message;
-  }
 }
 
 // ---------------------------------------------------------------- Terminal
@@ -704,6 +654,9 @@ function setView(view) {
   $('#tickets-view').hidden = view !== 'tickets';
   $('#open-tickets').classList.toggle('active', view === 'tickets');
   if (view === 'tickets') $('#conv-title').textContent = 'Tickets';
+  $('#cerebro-view').hidden = view !== 'cerebro';
+  $('#open-brain').classList.toggle('active', view === 'cerebro');
+  if (view === 'cerebro') $('#conv-title').textContent = 'Cérebro';
   $('#open-term').classList.toggle('active', isTerm);
   $('#open-accounts').classList.toggle('active', isAccounts);
   if (isTerm) $('#conv-title').textContent = 'Terminal';
@@ -1113,7 +1066,7 @@ for (const b of document.querySelectorAll('.examples button')) {
   });
 }
 
-const ABRE = { cerebro: openBrain, sair };
+const ABRE = { sair };
 for (const b of document.querySelectorAll('[data-abre]')) {
   b.addEventListener('click', () => {
     closeNav();
@@ -1121,14 +1074,13 @@ for (const b of document.querySelectorAll('[data-abre]')) {
     ABRE[b.dataset.abre]();
   });
 }
-$('#close-brain').addEventListener('click', () => $('#brain').close());
-$('#brain-back').addEventListener('click', () => $('#brain').classList.remove('lendo'));
-for (const d of [$('#brain'), $('#mais')]) d.addEventListener('click', (ev) => ev.target === d && d.close());
+$('#mais').addEventListener('click', (ev) => ev.target === ev.currentTarget && ev.currentTarget.close());
 $('#open-term').addEventListener('click', closeNav);
 $('#open-accounts').addEventListener('click', closeNav);
 $('#open-tarefas').addEventListener('click', closeNav);
 $('#open-projetos').addEventListener('click', closeNav);
 $('#open-tickets').addEventListener('click', closeNav);
+$('#open-brain').addEventListener('click', closeNav);
 $('#term-kill').addEventListener('click', () => {
   if (!confirm('Encerrar o terminal? Os comandos que estiverem rodando nele serão finalizados.')) return;
   term.killing = true;

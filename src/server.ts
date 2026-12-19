@@ -24,6 +24,7 @@ import {
   requireJsonBody,
 } from './auth.js';
 import { brainHistory, initBrain, listBrainFiles, readBrainFile } from './brain.js';
+import { abrirNota, mapaDoCerebro } from './cerebro.js';
 import { config, validateConfig } from './config.js';
 import {
   ErroDeConta,
@@ -274,6 +275,17 @@ async function main(): Promise<void> {
       const content = rel ? await readBrainFile(rel) : undefined;
       if (content === undefined) return res.status(404).json({ error: 'arquivo não encontrado' });
       res.json({ path: rel, content });
+    }),
+  );
+
+  // A tela Cérebro: este cérebro e os cofres do Obsidian dos projetos, num mapa só.
+  api.get('/brain/mapa', asyncRoute(async (_req, res) => void res.json(await mapaDoCerebro())));
+  api.get(
+    '/brain/nota',
+    asyncRoute(async (req, res) => {
+      const nota = await abrirNota(String(req.query.id ?? ''));
+      if (!nota) return res.status(404).json({ error: 'nota não encontrada' });
+      res.json(nota);
     }),
   );
 

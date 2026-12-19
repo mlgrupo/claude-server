@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { registrarLimite } from './agentes.js';
 import { commitBrain, reflectionPrompt, systemPromptAppend } from './brain.js';
+import { cofresParaOPrompt } from './cerebro.js';
 import { agentEnv, config } from './config.js';
 import {
   type ChatMessage,
@@ -174,7 +175,7 @@ async function baseOptions(model: string, abort: AbortController): Promise<Optio
     effort: config.effort,
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
-    systemPrompt: { type: 'preset', preset: 'claude_code', append: await systemPromptAppend() },
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: (await systemPromptAppend()) + (await cofresParaOPrompt()) },
     settingSources: ['user', 'project', 'local'],
     additionalDirectories: [config.brainDir],
     abortController: abort,

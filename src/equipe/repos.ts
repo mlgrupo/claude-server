@@ -23,7 +23,7 @@ import { ErroDaEquipe, type Card, type Entrega, type Projeto, type Repo, type Re
 const executar = promisify(execFile);
 
 export const pastaDoProjeto = (p: Pick<Projeto, 'id'>) => path.join(config.workspaceDir, 'projetos', p.id);
-const pastaBase = (p: Projeto, r: Repo) => path.join(pastaDoProjeto(p), 'base', r.nome);
+export const pastaBase = (p: Pick<Projeto, 'id'>, r: Pick<Repo, 'nome'>) => path.join(pastaDoProjeto(p), 'base', r.nome);
 export const pastaDoCard = (p: Pick<Projeto, 'id'>, card: Pick<Card, 'numero'>) =>
   path.join(pastaDoProjeto(p), `${p.id}-${card.numero}`);
 
@@ -170,6 +170,15 @@ export function atualizarBases(projeto: Projeto): Promise<void> {
         await rodar('git', ['clone', '--', repo.url, base], path.dirname(base), { limiteMs: 20 * 60_000 });
       }
     }
+  });
+}
+
+/** Deixa os arquivos do clone base iguais aos do GitHub (quem lê direto dele é a tela Cérebro). */
+export function atualizarBase(projeto: Projeto, repo: Repo): Promise<void> {
+  return emFila(projeto.id, async () => {
+    const base = pastaBase(projeto, repo);
+    await git(base, 'fetch', '--prune', 'origin');
+    await git(base, 'merge', '--ff-only', `origin/${await branchPadrao(base, repo)}`);
   });
 }
 

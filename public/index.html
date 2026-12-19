@@ -21,11 +21,13 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/equipe.css">
   <link rel="stylesheet" href="/tickets.css">
+  <link rel="stylesheet" href="/cerebro.css">
   <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" defer></script>
   <script src="/bonecos.js" defer></script>
   <script src="/equipe.js" defer></script>
   <script src="/tickets.js" defer></script>
+  <script src="/cerebro.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -78,7 +80,7 @@
       <div class="sidebar-bottom">
         <a id="open-term" class="side-link" href="#/terminal"><svg aria-hidden="true"><use href="#i-terminal"/></svg>Terminal</a>
         <a id="open-accounts" class="side-link" href="#/contas"><svg aria-hidden="true"><use href="#i-contas"/></svg>Contas</a>
-        <button class="side-link" type="button" data-abre="cerebro"><svg aria-hidden="true"><use href="#i-cerebro"/></svg>Cérebro</button>
+        <a id="open-brain" class="side-link" href="#/cerebro"><svg aria-hidden="true"><use href="#i-cerebro"/></svg>Cérebro</a>
         <button class="side-link" type="button" data-abre="sair"><svg aria-hidden="true"><use href="#i-sair"/></svg>Sair</button>
       </div>
     </aside>
@@ -138,6 +140,7 @@
 
       <div id="team-view" class="team-view" hidden></div>
       <div id="tickets-view" class="tickets-view" hidden></div>
+      <div id="cerebro-view" class="cerebro-view" hidden></div>
 
       <div id="agents-view" class="agents-view" hidden>
         <div class="agents-inner">
@@ -213,32 +216,13 @@
       <a href="/escritorio" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-escritorio"/></svg><b>Escritório</b><small>Os agentes trabalhando, ao vivo</small></a>
       <a href="#/terminal"><svg aria-hidden="true"><use href="#i-terminal"/></svg><b>Terminal</b><small>O shell do servidor</small></a>
       <a href="#/contas"><svg aria-hidden="true"><use href="#i-contas"/></svg><b>Contas</b><small id="mais-uso">Claude, Codex e Gemini</small></a>
-      <button type="button" data-abre="cerebro"><svg aria-hidden="true"><use href="#i-cerebro"/></svg><b>Cérebro</b><small>O que já foi aprendido</small></button>
+      <a href="#/cerebro"><svg aria-hidden="true"><use href="#i-cerebro"/></svg><b>Cérebro</b><small>O mapa do que já se sabe</small></a>
       <a href="#/webhooks"><svg aria-hidden="true"><use href="#i-webhooks"/></svg><b>Webhooks</b><small>Criar cards de fora e avisar</small></a>
       <button type="button" data-abre="sair"><svg aria-hidden="true"><use href="#i-sair"/></svg><b>Sair</b><small>Encerrar neste aparelho</small></button>
     </div>
     <div id="instalar" class="instalar" hidden>
       <p id="instalar-texto"></p>
       <button id="instalar-botao" class="btn-primary" type="button" hidden>Instalar</button>
-    </div>
-  </dialog>
-
-  <!-- Cérebro -->
-  <dialog id="brain" class="brain" aria-labelledby="brain-titulo">
-    <div class="brain-head">
-      <button id="brain-back" class="icon-btn brain-back" type="button" aria-label="Voltar para as notas"><svg aria-hidden="true"><use href="#i-voltar"/></svg></button>
-      <h2 id="brain-titulo">Cérebro</h2>
-      <p id="brain-dir" class="brain-dir"></p>
-      <button id="close-brain" class="icon-btn" type="button" aria-label="Fechar"><svg aria-hidden="true"><use href="#i-fechar"/></svg></button>
-    </div>
-    <div class="brain-body">
-      <div class="brain-nav">
-        <h3>Notas</h3>
-        <ul id="brain-files" class="brain-files"></ul>
-        <h3>Aprendizados recentes</h3>
-        <ol id="brain-history" class="brain-history"></ol>
-      </div>
-      <article id="brain-view" class="brain-view md"><p class="muted">Escolha uma nota para ler.</p></article>
     </div>
   </dialog>
 </body>

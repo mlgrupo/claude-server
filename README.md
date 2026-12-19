@@ -4,6 +4,7 @@ Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/
 
 - **Autônomo:** roda em modo `bypassPermissions` e nunca pede aprovação. Ferramentas que dependem de um humano (perguntas, modo plano) ficam desligadas.
 - **Cérebro que aprende:** depois de cada tarefa, um fork da sessão revisa o que aconteceu e grava os aprendizados em `/data/brain` (notas em markdown + índice + diário), versionado com git. O índice entra no prompt de toda conversa nova.
+- **Mapa do Cérebro:** a tela Cérebro mostra as notas como no Obsidian: cada ponto é uma nota, cada linha é um link `[[assim]]`. Se um repositório de projeto for um cofre do Obsidian (pasta `.obsidian` na raiz), as notas dele entram no mesmo mapa, só para leitura, e o agente do chat passa a consultá-las. O cofre é atualizado do GitHub ao abrir a tela, no máximo a cada 5 minutos.
 - **Persistente:** conversas, sessões do Claude, cérebro, skills e workspace ficam no volume `/data`.
 - **Terminal no navegador:** um shell `bash` no container, pelo menu *Terminal* da interface, com Claude Code, Codex e Gemini CLI.
 - **Contas:** cada pessoa da equipe entra com a própria conta do Claude, do Codex e do Gemini, e escolhe qual está em uso (menu *Contas*).
@@ -166,7 +167,7 @@ curl -X POST https://claude-server-production-bf2fccdc.up.railway.app/api/runs/<
 
 Corpo aceito em `/api/ask` e `/api/chat`: `message` (obrigatório), `conversationId`, `model` (ex.: `claude-sonnet-5-5`).
 
-Outras rotas: `GET /api/conversations`, `GET|DELETE /api/conversations/:id`, `GET /api/brain`, `GET /api/brain/file?path=INDEX.md`, `GET /health` (pública).
+Outras rotas: `GET /api/conversations`, `GET|DELETE /api/conversations/:id`, `GET /api/brain`, `GET /api/brain/file?path=INDEX.md`, `GET /api/brain/mapa` (notas e ligações), `GET /api/brain/nota?id=…`, `GET /health` (pública).
 
 ## Agentes especializados
 
