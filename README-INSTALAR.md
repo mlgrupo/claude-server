@@ -149,14 +149,6 @@ No Codex, entre com a conta do ChatGPT. Chave da API da OpenAI não vale para os
 
 Para a equipe publicar código, ela precisa de acesso de escrita ao GitHub. Use `GH_TOKEN` no `.env`, ou rode `gh auth login` e `gh auth setup-git` no **Terminal**.
 
-Corrija também a nota do cérebro que descreve o servidor. Ela vem com o endereço de produção da Reconecta, e o agente acredita no que está lá:
-
-```sh
-docker compose exec -u node os-devs sed -i \
-  "s|^Servidor: .*|Servidor: container Docker em servidor próprio, publicado em $APP_URL.|" \
-  /data/brain/notas/ambiente-habblaud.md
-```
-
 Por fim, cadastre o primeiro projeto em **Projetos**. A equipe clona, sobe o ambiente de teste e só então aceita tarefas.
 
 ## 7. Mudar os agentes
@@ -204,7 +196,7 @@ curl -X POST $APP_URL/api/v1/agentes/executar \
 
 Crie `/data/home/.claude/CLAUDE.md` pelo **Terminal** e escreva o que vale sempre: quem é a empresa, como responder, o que nunca fazer. O chat e a equipe do kanban leem esse arquivo em toda tarefa. Os agentes por API não leem: a regra deles vai em `sistema`.
 
-O que o chat aprende sozinho fica em **Cérebro**.
+O que o chat aprende sozinho fica em **Cérebro**. Se a sua empresa já tem um cofre do Obsidian num repositório do GitHub, cadastre esse repositório em um projeto: as notas entram no mapa do Cérebro, só para leitura, e o chat passa a consultá-las.
 
 ## 8. Servidor que já tem proxy
 
@@ -309,7 +301,6 @@ Estas partes não mudam por variável:
 | O quê | Onde | Afeta outro servidor? |
 |---|---|---|
 | Nome da Reconecta e áreas da Esteira nos textos do Estagiário | `src/estagiario.ts`, `src/tickets.ts`, `src/tarefas.ts` | só se ligar o Estagiário em outra empresa |
-| Nota do cérebro com o endereço de produção na Railway | `brain-template/notas/ambiente-habblaud.md` | sim: corrija a cópia, como na [seção 6](#6-entrar-nas-contas) |
 | Instruções e skills dos quatro papéis da equipe | `src/equipe/papeis.ts`, `equipe/plugins/` | não: são genéricas |
 | Quais funções do HofOS vão para cada agente | `AGENTE_PELA_FUNCAO` em `src/agentes.ts` | não, se o pedido mandar `agente` |
 

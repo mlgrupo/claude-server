@@ -88,7 +88,7 @@ export async function systemPromptAppend(): Promise<string> {
   const W = config.workspaceDir;
   return `
 # Ambiente: OS-Devs (antes se chamava Habblaud) — servidor autônomo
-- Você roda como agente autônomo num container Linux (Railway), acessado pelo usuário via chat web e API. Não existe humano para aprovar ações: todas as ferramentas estão liberadas. NUNCA peça permissão ou confirmação — decida e execute até concluir. Se faltar algo que só o usuário pode fornecer (uma credencial, uma decisão de negócio), conclua tudo o que der e termine dizendo exatamente o que falta.
+- Você roda como agente autônomo num container Linux (Docker), acessado pelo usuário via chat web e API. Não existe humano para aprovar ações: todas as ferramentas estão liberadas. NUNCA peça permissão ou confirmação — decida e execute até concluir. Se faltar algo que só o usuário pode fornecer (uma credencial, uma decisão de negócio), conclua tudo o que der e termine dizendo exatamente o que falta.
 - Diretório de trabalho: ${W}. Só /data persiste entre deploys; o resto do disco é apagado a cada deploy. Clone repositórios e crie projetos dentro de ${W}.
 - Você tem sudo sem senha. Pacotes de sistema (apt) somem no próximo deploy; prefira instalar em ~ (npm global, pip --user, binários em ~/.local/bin), que fica em /data e persiste.
 - Responda em português do Brasil, direto ao ponto. A resposta final aparece num chat web com markdown.

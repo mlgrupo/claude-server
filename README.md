@@ -37,7 +37,11 @@ Express (src/server.ts) ──► runner (src/runner.ts) ──► Agent SDK ─
 
 O container roda como usuário `node` (o Claude Code recusa o modo bypass como root), com `sudo` sem senha.
 
-## Deploy no Railway
+## Instalar
+
+Para subir em qualquer servidor com Docker, mudando só o `.env` e os agentes, siga o [README-INSTALAR.md](README-INSTALAR.md).
+
+### No Railway
 
 1. No Railway, crie um serviço a partir deste repositório (o `railway.json` já aponta para o `Dockerfile`).
 2. **Adicione um volume** montado em `/data` (sem ele, tudo some a cada deploy).
