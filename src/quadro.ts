@@ -1,10 +1,12 @@
 // =============================================================================
 // O kanban deste servidor, visto pelo Estagiário: cada ticket vira um card no
 // Backlog, com as imagens anexadas para os agentes abrirem. Ele nunca põe o card
-// para andar: quem arrasta para o Orquestrador é uma pessoa.
+// para andar: quem arrasta para o Orquestrador é uma pessoa. As perguntas da
+// equipe ele leva para a thread, e o que responderem lá volta como resposta.
 // =============================================================================
 
-import { acharCard, comentar, guardarPrint } from './equipe/loja.js';
+import { comentarComoPessoa } from './equipe/fluxo.js';
+import { acharCard, comentar, guardarPrint, perguntasAbertas } from './equipe/loja.js';
 import type { Card, Print } from './equipe/tipos.js';
 import { cardParaWebhook, receberCard } from './equipe/webhooks.js';
 import type { ImagemDoTicket, Quadro } from './tickets.js';
@@ -34,7 +36,13 @@ export function quadroDoServidor(projeto: string): Quadro {
     },
     async comentar(numero, { autor, texto, imagens }) {
       const card = acharCard(String(numero));
-      if (card) comentar(card, { autor, tipo: 'comentario', texto, prints: await guardarImagens(card, imagens) });
+      if (!card) return;
+      const prints = await guardarImagens(card, imagens);
+      if (texto.trim() || prints.length) comentarComoPessoa(card, texto, prints, { autor });
+    },
+    perguntas(numero) {
+      const card = acharCard(String(numero));
+      return card ? perguntasAbertas(card).map(({ id, texto, seguiuCom }) => ({ id, texto, seguiuCom })) : [];
     },
     concluido(numero) {
       const card = acharCard(String(numero));

@@ -5,6 +5,9 @@
 //                                    ▲                  ▲                │
 //                                    │ ajuste pedido    └── reprovado ───┘
 //
+// Pergunta não para o card: a equipe diz com o que vai seguir e continua. A resposta
+// entra na etapa que perguntou; se ela já passou, o Orquestrador confere o que muda.
+//
 // O estado mora no card, não numa fila em memória: o despachante olha os cards
 // e calcula o que dá para começar agora. Depois de um deploy, é só olhar de novo.
 // =============================================================================
@@ -30,6 +33,7 @@ import {
   mascarar,
   nomesDasVariaveis,
   obterProjeto,
+  perguntasAbertas,
   salvarCard,
   type EventoDaExecucao,
 } from './loja.js';
@@ -42,6 +46,7 @@ import {
   pedidoDeRetomada,
   pedidoDoAmbiente,
   pedidoDoTeste,
+  recadoDaResposta,
   type AnexoDoCard,
   type Membro,
 } from './papeis.js';
@@ -52,6 +57,7 @@ import {
   PRIORIDADES,
   type Card,
   type Coluna,
+  type Comentario,
   type Estado,
   type Mudanca,
   type Papel,
@@ -62,6 +68,8 @@ import {
 import { iniciarWebhooks, pararWebhooks } from './webhooks.js';
 
 const MAX_REINICIOS = 3;
+const SIGA_SEM_ESPERAR =
+  'A pessoa pediu para a equipe não parar esperando resposta: ela responde a sua pergunta nos comentários quando puder. Siga agora, conforme as suas instruções sobre perguntas, e diga com `comentar` qual opção você escolheu.';
 
 // ---------------------------------------------------------------------------
 // O que dá para começar agora
@@ -82,8 +90,8 @@ interface EmAndamento {
   desde: string;
   abort: AbortController;
   atividade?: EventoDaExecucao;
-  /** Por que foi interrompido de propósito (a pessoa parou, o servidor vai cair). */
-  interrompido?: 'parada' | 'desligando';
+  /** Por que foi interrompido de propósito (a pessoa parou ou respondeu, o servidor vai cair). */
+  interrompido?: 'parada' | 'resposta' | 'desligando';
 }
 
 /**
@@ -94,7 +102,6 @@ interface EmAndamento {
 export function trabalhosProntos(card: Card, andando: Array<{ chave: string; repos: string[] }>): Trabalho[] {
   if (card.estado !== 'fila' && card.estado !== 'rodando') return [];
   if (card.coluna === 'desenvolvimento') {
-    if (card.subtarefas.some((s) => s.status === 'aguardando')) return [];
     // Sobra de outra etapa (a pessoa arrastou no meio): espera terminar.
     if (andando.some((a) => !card.subtarefas.some((s) => s.id === a.chave))) return [];
     const ocupados = new Set(andando.flatMap((a) => a.repos));
@@ -118,9 +125,7 @@ export function trabalhosProntos(card: Card, andando: Array<{ chave: string; rep
 /** Estado do card em desenvolvimento, pelas subtarefas. */
 export function estadoDoDesenvolvimento(card: Card): Estado {
   if (card.estado === 'erro' || card.estado === 'parado') return card.estado;
-  if (card.subtarefas.some((s) => s.status === 'rodando')) return 'rodando';
-  if (card.subtarefas.some((s) => s.status === 'aguardando')) return 'aguardando';
-  return 'fila';
+  return card.subtarefas.some((s) => s.status === 'rodando') ? 'rodando' : 'fila';
 }
 
 // ---------------------------------------------------------------------------
@@ -249,18 +254,19 @@ async function trabalhar(card: Card, t: Trabalho, item: EmAndamento): Promise<vo
     const pasta = await prepararPasta(projeto, card);
     if (item.interrompido) throw new Error('interrompido');
     ctx = { card, projeto, papel: t.papel, autor: item.membro.nome, chave: t.chave, pasta, inicio: retomada.inicio };
-    const resposta = retomada.resposta;
     fim = await executar({
       id: item.id,
       ctx,
       titulo: `${item.membro.nome} · #${card.numero} ${t.sub?.titulo ?? card.titulo}`.slice(0, 120),
-      prompt: retomou ? pedidoDeRetomada(resposta) : pedidoDaEtapa(card, projeto, t),
+      prompt: retomou ? pedidoDeRetomada(retomada.recado) : pedidoDaEtapa(card, projeto, t),
       sessao: retomada.sessao,
       abort: item.abort,
       aoAbrirSessao: (sessao) => {
+        // Já foi interrompida: o recado que chegou é para a próxima.
+        if (item.interrompido) return;
         retomada.sessao = sessao;
-        // A resposta já está na conversa: numa nova retomada, ela não se repete.
-        delete retomada.resposta;
+        // O recado já está na conversa: numa nova retomada, ele não se repete.
+        delete retomada.recado;
         salvarCard(card);
       },
       aoVivo: (evento) => {
@@ -280,7 +286,7 @@ async function trabalhar(card: Card, t: Trabalho, item: EmAndamento): Promise<vo
 
   // Interrompido de propósito: quem interrompeu já decidiu o estado do card.
   if (item.interrompido) {
-    encerrar(item.interrompido === 'parada' ? 'parada' : 'interrompida', undefined, fim.passos);
+    encerrar(item.interrompido === 'desligando' ? 'interrompida' : item.interrompido, undefined, fim.passos);
     salvarCard(card);
     return;
   }
@@ -288,13 +294,6 @@ async function trabalhar(card: Card, t: Trabalho, item: EmAndamento): Promise<vo
     encerrar('ok', ctx.resultado.resumo, fim.passos);
     delete card.retomadas[t.chave];
     await aplicar(card, projeto, t, item.membro, ctx.resultado);
-    return;
-  }
-  if (ctx.pergunta) {
-    encerrar('pergunta', ctx.pergunta, fim.passos);
-    if (t.sub) t.sub.status = 'aguardando';
-    const estado = t.sub ? estadoDoDesenvolvimento(card) : 'aguardando';
-    salvarCard(card, ...mudarEstado(card, estado, ctx.pergunta));
     return;
   }
   const erro = mascarar(projeto.id, fim.erro ?? 'falha desconhecida');
@@ -330,7 +329,8 @@ function falhar(card: Card, t: Trabalho, motivo: string): void {
 // ---------------------------------------------------------------------------
 
 function novasSubtarefas(card: Card, rodada: number, lista: Array<Omit<Subtarefa, 'id' | 'status' | 'rodada' | 'dependeDe'> & { dependeDe: number[] }>): Subtarefa[] {
-  const base = card.subtarefas.length;
+  // Número que nunca foi usado neste card: num ajuste, as que saíram da lista não podem emprestar o id (nem a sessão) para as novas.
+  const base = Math.max(0, ...[...card.subtarefas.map((s) => s.id), ...card.execucoes.map((e) => e.chave)].map((id) => Number(/^s(\d+)$/.exec(id)?.[1] ?? 0)));
   return lista.map((s, i) => ({
     id: `s${base + i + 1}`,
     papel: s.papel,
@@ -345,13 +345,23 @@ function novasSubtarefas(card: Card, rodada: number, lista: Array<Omit<Subtarefa
 
 async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro, r: Resultado): Promise<void> {
   const quem = { autor: membro.nome, papel: t.papel };
+  if (r.tipo === 'manter') {
+    const volta = card.conferencia!.voltarPara;
+    delete card.conferencia;
+    comentar(card, { ...quem, tipo: 'atualizacao', texto: r.resumo }, ...mudarColuna(card, volta), ...mudarEstado(card, volta === 'aprovacao' ? 'parado' : 'fila'));
+    return;
+  }
   if (r.tipo === 'missao') {
     const ajuste = Boolean(card.missao);
+    delete card.conferencia;
     card.missao = { resumo: r.resumo, analise: r.analise, criterios: r.criterios, planoDeTeste: r.planoDeTeste };
     delete card.criterios;
     const novas = novasSubtarefas(card, ajuste ? 2 : 1, r.subtarefas);
     // Num ajuste, o que tinha ficado por fazer da missão antiga sai: a nova já conta com isso.
-    if (ajuste) card.subtarefas = card.subtarefas.filter((s) => s.status === 'feita');
+    if (ajuste) {
+      card.subtarefas = card.subtarefas.filter((s) => s.status === 'feita');
+      card.retomadas = {};
+    }
     card.subtarefas.push(...novas);
     card.rodada = 1;
     comentar(
@@ -372,9 +382,7 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
       mudancas.push(...mudarColuna(card, 'testes'), ...mudarEstado(card, 'fila'));
     } else {
       const estado = estadoDoDesenvolvimento(card);
-      // Outra subtarefa está com pergunta aberta: o motivo do card continua sendo ela.
-      const motivo = temPergunta(card) ? ultimaPergunta(card) : estado === 'erro' ? card.motivo : undefined;
-      mudancas.push(...mudarEstado(card, estado, motivo));
+      mudancas.push(...mudarEstado(card, estado, estado === 'erro' ? card.motivo : undefined));
     }
     comentar(card, { ...quem, tipo: 'entrega', texto: `**${sub.titulo}**\n\n${r.resumo}` }, ...mudancas);
     return;
@@ -403,12 +411,13 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     }
     comentar(card, { ...quem, tipo: 'veredito', texto: `**Aprovado nos testes**\n\n${r.resumo}` }, veredito);
     card.entrega = await publicar(projeto, card, corpoDoPr(card, r.resumo));
+    // Enquanto publicava, alguém pode ter tirado o card daqui (uma resposta, um arrastar).
+    const segue = card.coluna === 'testes';
     comentar(
       card,
       { autor: 'Sistema', tipo: 'entrega', texto: textoDaEntrega(card) },
       { evento: 'card.entrega', dados: { entrega: card.entrega } },
-      ...mudarColuna(card, 'aprovacao'),
-      ...mudarEstado(card, 'parado'),
+      ...(segue ? [...mudarColuna(card, 'aprovacao'), ...mudarEstado(card, 'parado')] : []),
     );
     return;
   }
@@ -429,10 +438,8 @@ async function limparDisco(projeto: Projeto, card: Card): Promise<void> {
   await limparTemporarios(card.id);
 }
 
-const temPergunta = (card: Card) => card.estado === 'aguardando' || card.subtarefas.some((s) => s.status === 'aguardando');
-const ultimaPergunta = (card: Card) => [...card.comentarios].reverse().find((c) => c.tipo === 'pergunta')?.texto;
-
 function corpoDoPr(card: Card, resumoDoTeste: string): string {
+  const abertas = perguntasAbertas(card);
   return [
     card.missao?.resumo ?? '',
     '',
@@ -442,6 +449,7 @@ function corpoDoPr(card: Card, resumoDoTeste: string): string {
     '## Testes',
     resumoDoTeste,
     '',
+    ...(abertas.length ? ['## Perguntas ainda sem resposta', ...abertas.map((p) => `${p.texto}\n\n**A equipe seguiu com:** ${p.seguiuCom ?? 'a opção mais segura'}`), ''] : []),
     `Card #${card.numero} do Habblaud${config.appUrl ? `: ${config.appUrl}/#/tarefas/${card.numero}` : ''}`,
   ].join('\n');
 }
@@ -463,13 +471,14 @@ function textoDaEntrega(card: Card): string {
 // O que a pessoa faz
 // ---------------------------------------------------------------------------
 
-/** Interrompe o que estiver rodando no card, sem decidir o estado dele. */
-function interromper(card: Card): void {
+/** Interrompe o que estiver rodando no card (ou só algumas etapas), sem decidir o estado dele. */
+function interromper(card: Card, motivo: 'parada' | 'resposta' = 'parada', chaves?: string[]): void {
   for (const a of doCard(card.id)) {
-    a.interrompido = 'parada';
+    if (chaves && !chaves.includes(a.chave)) continue;
+    a.interrompido = motivo;
     a.abort.abort();
   }
-  for (const s of card.subtarefas) if (s.status === 'rodando') s.status = 'pendente';
+  for (const s of card.subtarefas) if (s.status === 'rodando' && (!chaves || chaves.includes(s.id))) s.status = 'pendente';
 }
 
 export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
@@ -501,7 +510,7 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
     if (card.subtarefas.every((s) => s.status === 'feita')) {
       throw new ErroDaEquipe(409, 'os devs já terminaram tudo. Para pedir um ajuste, comente o que quer mudar e arraste para o Orquestrador');
     }
-    estado = card.subtarefas.some((s) => s.status === 'aguardando') ? 'aguardando' : 'fila';
+    estado = 'fila';
   } else if (coluna === 'testes') {
     if (!card.missao || card.subtarefas.some((s) => s.status !== 'feita')) {
       throw new ErroDaEquipe(409, 'só dá para testar depois que os devs terminarem');
@@ -514,7 +523,10 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
     throw new ErroDaEquipe(409, 'a equipe está trabalhando neste card. Pare antes de concluir');
   }
   if (coluna === 'backlog') interromper(card);
-  const mudancas = [...mudarColuna(card, coluna), ...mudarEstado(card, estado, estado === 'aguardando' ? ultimaPergunta(card) : undefined)];
+  // Quem moveu decidiu o rumo: não há mais resposta para conferir.
+  delete card.conferencia;
+  if (coluna === 'concluido') for (const p of perguntasAbertas(card)) delete p.aberta;
+  const mudancas = [...mudarColuna(card, coluna), ...mudarEstado(card, estado)];
   if (ordem !== undefined) card.ordem = ordem;
   salvarCard(card, ...mudancas);
   if (coluna === 'concluido') void concluir(card);
@@ -550,29 +562,45 @@ export function tentarDeNovo(card: Card): void {
     if (card.rodada > config.equipeRodadas) card.rodada = 1;
     if (card.subtarefas.every((s) => s.status === 'feita')) salvarCard(card, ...mudarColuna(card, 'testes'));
   }
-  const aguardando = card.coluna === 'desenvolvimento' && card.subtarefas.some((s) => s.status === 'aguardando');
-  salvarCard(card, ...mudarEstado(card, aguardando ? 'aguardando' : 'fila', aguardando ? ultimaPergunta(card) : undefined));
+  salvarCard(card, ...mudarEstado(card, 'fila'));
   despachar();
 }
 
-/** Comentário da pessoa. Se um agente está esperando resposta, é a resposta. */
-export function comentarComoPessoa(card: Card, texto: string, prints: Print[]): void {
+/**
+ * Comentário de uma pessoa. Com pergunta em aberto, é a resposta dela.
+ * `confirma`: ela só aceitou o que a equipe já está fazendo, então ninguém precisa parar.
+ */
+export function comentarComoPessoa(card: Card, texto: string, prints: Print[], { autor = 'Você', confirma = false } = {}): void {
   if (!texto.trim() && !prints.length) throw new ErroDaEquipe(400, 'escreva algo ou anexe uma imagem');
-  const esperando = card.subtarefas.filter((s) => s.status === 'aguardando');
-  const responde = temPergunta(card);
-  const dados = { autor: 'Você', tipo: responde ? ('resposta' as const) : ('comentario' as const), texto: texto.trim(), prints };
-  if (!responde) {
-    comentar(card, dados);
-    return;
-  }
+  const perguntas = perguntasAbertas(card);
+  for (const p of perguntas) delete p.aberta;
+  comentar(card, { autor, tipo: perguntas.length ? 'resposta' : 'comentario', texto: texto.trim(), prints });
+  if (!perguntas.length || confirma) return;
   const imagens = prints.map((p) => caminhoDoPrint(card.id, p.arquivo)).filter(Boolean);
   const resposta = [texto.trim(), ...(imagens.length ? [`Imagens (abra com Read):\n${imagens.join('\n')}`] : [])].filter(Boolean).join('\n\n');
-  const chaves = card.coluna === 'desenvolvimento' ? esperando.map((s) => s.id) : [card.tipo === 'ambiente' ? 'ambiente' : card.coluna === 'orquestrador' ? 'missao' : 'teste'];
-  for (const chave of chaves) (card.retomadas[chave] ??= { reinicios: 0, inicio: new Date().toISOString() }).resposta = resposta;
-  for (const s of esperando) s.status = 'pendente';
-  // Com outro agente ainda rodando, o card segue "rodando" e só a pergunta sai.
-  comentar(card, dados, ...mudarEstado(card, card.estado === 'aguardando' ? 'fila' : card.estado));
+  encaminharResposta(card, perguntas, recadoDaResposta(perguntas, resposta));
   despachar();
+}
+
+/** Leva a resposta a quem perguntou. Se a etapa dele já passou, o Orquestrador confere se algo muda. */
+function encaminharResposta(card: Card, perguntas: Comentario[], recado: string): void {
+  const andando = card.estado === 'fila' || card.estado === 'rodando';
+  const chaves = card.coluna === 'orquestrador' ? ['missao'] : perguntas.flatMap((p) => (p.chave && card.retomadas[p.chave] ? [p.chave] : []));
+  for (const chave of chaves) {
+    const r = card.retomadas[chave];
+    // Sem sessão aberta, a etapa ainda vai começar e lê a resposta na conversa do card.
+    if (r?.sessao) r.recado = [r.recado, recado].filter(Boolean).join('\n\n');
+  }
+  const passou = ['desenvolvimento', 'testes', 'aprovacao'].includes(card.coluna) && perguntas.some((p) => !p.chave || !chaves.includes(p.chave));
+  if (passou && (andando || card.coluna === 'aprovacao')) {
+    interromper(card, 'resposta');
+    card.conferencia = { recado, voltarPara: card.coluna };
+    delete card.retomadas.missao;
+    salvarCard(card, ...mudarColuna(card, 'orquestrador'), ...mudarEstado(card, 'fila'));
+  } else if (andando && chaves.length) {
+    interromper(card, 'resposta', chaves);
+    salvarCard(card, ...mudarEstado(card, card.coluna === 'desenvolvimento' ? estadoDoDesenvolvimento(card) : 'fila'));
+  } else salvarCard(card);
 }
 
 export async function removerCard(card: Card): Promise<void> {
@@ -640,7 +668,7 @@ function resumoDoCard(c: Card) {
     prioridade: c.prioridade,
     coluna: c.coluna,
     estado: c.estado,
-    pergunta: temPergunta(c),
+    perguntas: perguntasAbertas(c).map((p) => ({ id: p.id, autor: p.autor })),
     motivo: c.motivo?.slice(0, 240),
     ordem: c.ordem,
     origem: c.origem,
@@ -689,6 +717,7 @@ export async function iniciarEquipe(): Promise<void> {
     console.warn('[equipe] habblaud-print não está no PATH: o Tester não vai conseguir tirar prints.');
   }
   retomarInterrompidos();
+  soltarQuemEsperava();
   ligada = true;
   relogio = setInterval(despachar, 15_000);
   relogio.unref();
@@ -711,6 +740,21 @@ function retomarInterrompidos(): void {
     if (card.estado !== 'rodando') salvarCard(card);
     else if (demais) salvarCard(card, ...mudarEstado(card, 'erro', `o servidor reiniciou ${MAX_REINICIOS + 1} vezes no meio desta etapa`));
     else salvarCard(card, ...mudarEstado(card, 'fila'));
+  }
+}
+
+/** Até a versão anterior, uma pergunta parava o card. Agora a equipe segue, e a pergunta continua aberta. */
+function soltarQuemEsperava(): void {
+  const esperava = (x: { estado?: string; status?: string }) => (x.estado ?? x.status) === 'aguardando';
+  for (const card of listarCards()) {
+    const subs = card.subtarefas.filter(esperava);
+    if (!esperava(card) && !subs.length) continue;
+    const chaves = subs.length ? subs.map((s) => s.id) : [card.tipo === 'ambiente' ? 'ambiente' : card.coluna === 'orquestrador' ? 'missao' : 'teste'];
+    const pergunta = [...card.comentarios].reverse().find((c) => c.tipo === 'pergunta');
+    if (pergunta) Object.assign(pergunta, { aberta: true, chave: chaves[0] });
+    for (const chave of chaves) (card.retomadas[chave] ??= { reinicios: 0, inicio: new Date().toISOString() }).recado = SIGA_SEM_ESPERAR;
+    for (const s of subs) s.status = 'pendente';
+    salvarCard(card, ...mudarEstado(card, 'fila'));
   }
 }
 

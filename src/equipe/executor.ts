@@ -1,7 +1,7 @@
 // =============================================================================
 // Roda um agente da equipe: uma sessão do Claude Code com o papel, as skills e
 // as ferramentas dele. A sessão fica no disco, então aparece no escritório com
-// o nome do agente e o card, e pode ser retomada depois de uma pergunta ou de
+// o nome do agente e o card, e pode ser retomada depois de uma resposta ou de
 // um deploy.
 // =============================================================================
 
@@ -159,10 +159,10 @@ export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDa
       passos += msg.num_turns;
       const ok = msg.subtype === 'success' && !msg.is_error;
       fim = { ok, passos, ...(ok ? {} : { erro: msg.subtype === 'success' ? msg.result : msg.errors?.join('\n') || msg.subtype }) };
-      if (ok && !ctx.resultado && !ctx.pergunta && cobrancas < MAX_COBRANCAS) {
+      if (ok && !ctx.resultado && cobrancas < MAX_COBRANCAS) {
         cobrancas++;
         anotar({ tipo: 'aviso', texto: 'Encerrou sem entregar: pedi para concluir a etapa.' });
-        mensagens.push('Você encerrou sem usar a ferramenta de entrega do seu papel, e sem ela a etapa conta como falha. Se terminou, entregue agora. Se não terminou, continue. Se depende da pessoa, use `perguntar`.');
+        mensagens.push('Você encerrou sem usar a ferramenta de entrega do seu papel, e sem ela a etapa conta como falha. Se terminou, entregue agora. Se não terminou, continue. Se falta uma resposta da pessoa, não espere: siga com a opção mais segura, diga qual foi e entregue.');
         acordar();
       } else encerrar();
     }
@@ -183,7 +183,7 @@ export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDa
     await encerrarProcessosDoCard(ctx.card.id);
   }
   if (estourou && !ctx.resultado) return { ok: false, passos, erro: `passou do limite de ${config.equipeLimiteMs / 60_000} min` };
-  if (fim.ok && !ctx.resultado && !ctx.pergunta) return { ok: false, passos, erro: 'o agente encerrou sem entregar a etapa' };
+  if (fim.ok && !ctx.resultado) return { ok: false, passos, erro: 'o agente encerrou sem entregar a etapa' };
   return fim;
 }
 

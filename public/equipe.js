@@ -63,15 +63,15 @@ const equipe = (() => {
   const urlDoPrint = (cardId, arquivo) => `/api/equipe/cards/${cardId}/prints/${arquivo}`;
 
   let avisoTimer = 0;
-  function avisar(texto, erro = true) {
+  function avisar(texto, erro = true, link) {
     const a = $('#team-toast') ?? h('div', { id: 'team-toast', class: 'team-toast', role: 'status' });
     // Com uma janela aberta, só o que está dentro dela aparece por cima.
     (document.querySelector('dialog[open]') ?? document.body).append(a);
-    a.textContent = texto;
+    trocar(a, texto, link && ' ', link && h('a', { href: link, onclick: () => (a.hidden = true) }, 'Ver e responder'));
     a.classList.toggle('bad', erro);
     a.hidden = false;
     clearTimeout(avisoTimer);
-    avisoTimer = setTimeout(() => (a.hidden = true), erro ? 8000 : 3500);
+    avisoTimer = setTimeout(() => (a.hidden = true), link ? 20000 : erro ? 8000 : 3500);
   }
   /** Roda a ação do botão uma vez, mostrando o erro se houver. */
   const acao = (fn) => async (ev) => {
@@ -120,8 +120,17 @@ const equipe = (() => {
     fluxo = null;
   }
 
+  let perguntasVistas = null;
+  function avisarPerguntas() {
+    const abertas = dados.cards.flatMap((c) => c.perguntas.map((p) => ({ ...p, card: c })));
+    const nova = perguntasVistas && abertas.find((p) => !perguntasVistas.has(p.id));
+    perguntasVistas = new Set(abertas.map((p) => p.id));
+    if (nova && aberto?.card.id !== nova.card.id) avisar(`${nova.autor} perguntou no card #${nova.card.numero}.`, false, `#/tarefas/${nova.card.numero}`);
+  }
+
   function atualizar() {
-    const precisam = dados.cards.filter((c) => c.pergunta || c.estado === 'erro' || c.coluna === 'aprovacao').length;
+    avisarPerguntas();
+    const precisam = dados.cards.filter((c) => c.perguntas.length || c.estado === 'erro' || c.coluna === 'aprovacao').length;
     const selo = $('#tarefas-badge');
     selo.hidden = !precisam;
     selo.textContent = precisam;
@@ -287,7 +296,6 @@ const equipe = (() => {
   }
 
   function linhaDeEstado(c) {
-    if (c.pergunta) return h('p', { class: 'card-state ask' }, 'Pergunta para você');
     if (c.estado === 'erro') return h('p', { class: 'card-state bad' }, `Parou: ${c.motivo ?? 'veja o card'}`);
     if (c.estado === 'rodando') {
       const t = dados.equipe.filter((m) => m.trabalho?.cardId === c.id);
@@ -306,10 +314,11 @@ const equipe = (() => {
   function cartao(c) {
     const p = projetoDe(c.projetoId);
     const feitas = c.subtarefas.filter((s) => s.status === 'feita').length;
-    const no = h('article', { class: `card${c.pergunta ? ' needs' : ''}${c.estado === 'erro' ? ' failed' : ''}`, 'data-id': c.id, draggable: c.tipo !== 'ambiente' || c.estado !== 'rodando' },
+    const no = h('article', { class: `card${c.perguntas.length ? ' needs' : ''}${c.estado === 'erro' ? ' failed' : ''}`, 'data-id': c.id, draggable: c.tipo !== 'ambiente' || c.estado !== 'rodando' },
       h('div', { class: 'card-top' }, h('span', { class: 'card-num' }, `#${c.numero}`), h('span', { class: 'card-project' }, p?.nome ?? c.projetoId),
         ['alta', 'urgente'].includes(c.prioridade) && h('span', { class: `prio prio-${c.prioridade}` }, nomeDe(PRIORIDADES, c.prioridade))),
       h('a', { class: 'card-title', href: `#/tarefas/${c.numero}`, draggable: false }, c.titulo),
+      c.perguntas.length > 0 && h('p', { class: 'card-state ask' }, c.perguntas.length === 1 ? 'Pergunta para você' : `${c.perguntas.length} perguntas para você`),
       linhaDeEstado(c),
       c.subtarefas.length > 0 && c.coluna !== 'concluido' && h('div', { class: 'steps', title: `${feitas} de ${c.subtarefas.length} subtarefas prontas`, role: 'img', 'aria-label': `${feitas} de ${c.subtarefas.length} subtarefas prontas` },
         c.subtarefas.map((s) => h('span', { class: `step step-${s.papel} ${s.status}` }))),
@@ -489,7 +498,7 @@ const equipe = (() => {
 
   function pintarCard() {
     const { card } = aberto;
-    const pergunta = card.estado === 'aguardando' || card.subtarefas.some((s) => s.status === 'aguardando');
+    const perguntas = card.comentarios.filter((c) => c.tipo === 'pergunta' && c.aberta);
     const mover = (coluna) => acao(async () => {
       aberto.card = await enviar(`/cards/${card.id}/mover`, { coluna });
       pintarCard();
@@ -531,11 +540,17 @@ const equipe = (() => {
           pintarCard();
         }), 'btn-stop'),
         (card.entrega?.repos ?? []).filter((r) => r.pr).map((r) => h('a', { class: 'btn-line', href: r.pr, target: '_blank', rel: 'noopener' }, `Pull request: ${r.nome}`))),
-      pergunta && h('div', { class: 'banner ask' }, h('strong', {}, 'A equipe espera a sua resposta'), md(card.motivo ?? ''), h('p', {}, 'Responda no campo de comentário, aqui embaixo.')),
+      perguntas.length > 0 && h('div', { class: 'banner ask' },
+        h('strong', {}, perguntas.length === 1 ? `${perguntas[0].autor} perguntou` : `${perguntas.length} perguntas da equipe`),
+        perguntas.map((p) => [md(p.texto), h('p', { class: 'goes-on' }, h('b', {}, 'Enquanto você não responde: '), p.seguiuCom ?? 'a equipe segue com a opção mais segura.')]),
+        h('div', { class: 'row' }, botao('Pode seguir assim', acao(async () => {
+          aberto.card = await enviar(`/cards/${card.id}/comentarios`, { texto: 'Pode seguir assim.', confirma: true });
+          pintarCard();
+        })), h('span', {}, 'ou responda nos comentários, aqui embaixo.'))),
       card.estado === 'erro' && h('div', { class: 'banner bad' }, h('strong', {}, 'O trabalho parou'), h('p', {}, card.motivo)),
       card.coluna === 'aprovacao' && h('div', { class: 'banner' }, h('p', {}, 'O Tester aprovou. Confira os prints e conclua. Para pedir um ajuste, comente o que mudar e mova para o Orquestrador.')));
-    $('#drawer-text').placeholder = pergunta ? 'Escreva a resposta…' : 'Comente ou oriente a equipe. Cole prints aqui.';
-    $('#drawer-send').textContent = pergunta ? 'Responder' : 'Comentar';
+    $('#drawer-text').placeholder = perguntas.length ? 'Escreva a resposta…' : 'Comente ou oriente a equipe. Cole prints aqui.';
+    $('#drawer-send').textContent = perguntas.length ? 'Responder' : 'Comentar';
 
     const prints = card.comentarios.flatMap((c) => (c.prints ?? []).map((p) => ({ ...p, autor: c.autor, em: c.em })));
     const abas = [['conversa', 'Conversa'], ['missao', 'Missão'], ['prints', `Prints${prints.length ? ` (${prints.length})` : ''}`], ['aovivo', 'Trabalho dos agentes']];
@@ -555,6 +570,7 @@ const equipe = (() => {
         h('ol', { class: 'talk' }, card.comentarios.map((c) => h('li', { class: `say say-${c.tipo}${c.papel ? ` by-${c.papel}` : ''}` },
           h('p', { class: 'say-who' }, h('b', {}, c.autor), ' ', AUTOR_DO_TIPO[c.tipo] ?? '', ' ', h('time', { datetime: c.em, title: new Date(c.em).toLocaleString('pt-BR') }, fmtWhen(c.em))),
           c.texto && md(c.texto),
+          c.seguiuCom && h('p', { class: 'goes-on' }, h('b', {}, 'Enquanto a resposta não chegava: '), c.seguiuCom),
           c.prints?.length > 0 && galeria(card, c.prints.map((p) => ({ ...p, autor: c.autor, em: c.em })), prints)))));
       if (noFim && corpo.scrollTop > 0) corpo.scrollTop = corpo.scrollHeight;
     } else if (aberto.aba === 'missao') corpo.replaceChildren(...missao(card));
@@ -575,7 +591,7 @@ const equipe = (() => {
   function missao(card) {
     const m = card.missao;
     if (!m) return [h('p', { class: 'muted' }, card.tipo === 'ambiente' ? 'Este card prepara o ambiente de teste do projeto; não tem missão.' : 'O Orquestrador escreve a missão quando o card chega nele.')];
-    const ESTADO = { pendente: 'A fazer', rodando: 'Fazendo', aguardando: 'Esperando você', feita: 'Feita' };
+    const ESTADO = { pendente: 'A fazer', rodando: 'Fazendo', feita: 'Feita' };
     return [
       md(m.resumo),
       h('h3', {}, 'Critérios de aceite'),
@@ -618,7 +634,7 @@ const equipe = (() => {
   }
 
   // ---- O que cada agente fez, passo a passo ----
-  const STATUS = { rodando: 'Trabalhando agora', ok: 'Entregou', erro: 'Parou com erro', parada: 'Parada por você', pergunta: 'Fez uma pergunta', interrompida: 'Interrompida por um reinício' };
+  const STATUS = { rodando: 'Trabalhando agora', ok: 'Entregou', erro: 'Parou com erro', parada: 'Parada por você', pergunta: 'Fez uma pergunta', resposta: 'Parou para ler a sua resposta', interrompida: 'Interrompida por um reinício' };
   function pintarExecucoes(card) {
     const corpo = $('#drawer-body');
     if (!card.execucoes.length) {
@@ -687,6 +703,8 @@ const equipe = (() => {
   }
 
   const selo = (a) => h('span', { class: `env env-${a.status}` }, AMBIENTE[a.status]);
+  /** O resumo do ambiente vem em markdown: aqui ele aparece cortado, então vai como texto simples. */
+  const semMarcas = (s) => s.replace(/\*\*|__|`/g, '').replace(/^#{1,6}\s+/gm, '');
   const linkDoRepo = (url) => (url.startsWith('git@') ? `https://${url.slice(4).replace(':', '/')}` : url);
 
   function pintarProjetos() {
@@ -696,10 +714,10 @@ const equipe = (() => {
         const abertos = dados.cards.filter((c) => c.projetoId === p.id && c.coluna !== 'concluido').length;
         return h('article', { class: 'project' },
           h('header', {}, h('h3', {}, h('a', { href: `#/projetos/${p.id}` }, p.nome)), selo(p.ambiente)),
-          p.descricao && h('p', { class: 'muted' }, p.descricao),
+          p.descricao && h('p', { class: 'muted' }, semMarcas(p.descricao)),
           h('ul', { class: 'repo-list' }, p.repos.map((r) => h('li', {}, h('a', { href: linkDoRepo(r.url), target: '_blank', rel: 'noopener' }, r.url.replace(/^https:\/\/github\.com\//, '')), r.branch && h('small', {}, ` branch ${r.branch}`)))),
-          p.ambiente.mensagem && h('p', { class: 'env-msg' }, p.ambiente.mensagem),
-          h('footer', {}, abertos ? `${abertos} ${abertos === 1 ? 'card aberto' : 'cards abertos'}` : 'Nenhum card aberto'));
+          p.ambiente.mensagem && h('p', { class: 'env-msg' }, semMarcas(p.ambiente.mensagem)),
+          h('footer', { class: 'row' }, h('span', { class: 'grow' }, abertos ? `${abertos} ${abertos === 1 ? 'card aberto' : 'cards abertos'}` : 'Nenhum card aberto'), h('a', { class: 'btn-line', href: `#/projetos/${p.id}`, 'aria-label': `Editar o projeto ${p.nome}` }, 'Editar')));
       }))));
   }
 
@@ -738,6 +756,8 @@ const equipe = (() => {
     const salvar = h('button', { type: 'submit', class: 'btn-primary' }, p ? 'Salvar projeto' : 'Cadastrar e preparar o ambiente');
     const form = h('form', { class: 'project-form', onsubmit: async (e) => {
       e.preventDefault();
+      const doRepo = (r) => `${r.url} ${r.branch ?? ''}`.trim();
+      if (p && lerRepos().map(doRepo).join('\n') !== (projetoDe(p.id) ?? p).repos.map(doRepo).join('\n') && !confirm('Você mudou os repositórios ou a branch. Ao salvar, a equipe prepara o ambiente de teste de novo, e nenhum card começa até terminar. Continuar?')) return;
       salvar.disabled = true;
       const corpo = { nome: nome.value, descricao: descricao.value, instrucoes: instrucoes.value, repos: lerRepos() };
       try {
@@ -785,7 +805,7 @@ const equipe = (() => {
     const p = projetoDe(detalheDoProjeto);
     if (!caixa || !p) return;
     const card = dados.cards.filter((c) => c.tipo === 'ambiente' && c.projetoId === p.id).sort((a, b) => b.numero - a.numero)[0];
-    caixa.replaceChildren(h('div', { class: 'env-box' }, selo(p.ambiente), p.ambiente.mensagem && h('p', {}, p.ambiente.mensagem), h('span', { class: 'grow' }),
+    caixa.replaceChildren(h('div', { class: 'env-box' }, selo(p.ambiente), p.ambiente.mensagem && md(p.ambiente.mensagem), h('span', { class: 'grow' }),
       card && h('a', { class: 'btn-line', href: `#/tarefas/${card.numero}` }, `Ver card #${card.numero}`),
       p.ambiente.status !== 'preparando' && botao('Preparar ambiente de novo', acao(() => enviar(`/projetos/${p.id}/ambiente`)))));
   }

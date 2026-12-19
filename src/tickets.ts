@@ -3,7 +3,8 @@
 // Esteira do HofOS (com ele como responsável) e card no kanban deste servidor;
 // pergunta ele responde; conversa ele deixa passar. Na dúvida, não chuta: espera
 // a decisão de uma pessoa na tela Tickets. O que escreverem na thread de um
-// ticket vira comentário na task e no card. Quando fica pronto, ele avisa quem pediu.
+// ticket vira comentário na task e no card. Se a equipe tiver uma pergunta, ele leva
+// para a thread. Quando fica pronto, ele avisa quem pediu.
 //
 // Nada se perde: o ticket vai para o disco antes de tudo e cada etapa feita fica
 // marcada. Se algo falhar (ou o servidor reiniciar), ele continua de onde parou.
@@ -247,7 +248,7 @@ export interface Leitura {
 
 const INSTRUCOES_DA_LEITURA = `Você é o estagiário digital da Reconecta. Esta é uma mensagem nova na thread do Slack de um ticket que você já registrou. Decida o que fazer com ela.
 
-- registrar: true se traz algo que precisa ficar na tarefa: detalhe, correção, andamento, decisão, prazo, resposta a uma pergunta sua. false para agradecimento, "ok", figurinha ou conversa paralela.
+- registrar: true se traz algo que precisa ficar na tarefa: detalhe, correção, andamento, decisão, prazo, resposta a uma pergunta sua ou da equipe, mesmo curta ("pode ser a A", "ok, segue assim"). false para agradecimento, "ok" solto, figurinha ou conversa paralela.
 - responder: true se é uma pergunta ou pedido para você (marcaram o estagiário, ou perguntaram do ticket sem falar com ninguém em especial). false se as pessoas estão conversando entre si ou perguntando a outra pessoa.
 - duvida: se você não tem certeza se deve responder ou do que responder (pedem opinião, decisão, promessa de prazo, algo que você não sabe, assunto delicado), diga em uma frase simples o que não sabe decidir, e deixe responder em false. Senão, vazio.
 - sugestao: só com dúvida, a resposta que você daria, curta e direta (até 2 frases); vazio se acha melhor não responder.
@@ -354,6 +355,8 @@ export interface Ticket {
   ficha?: Ficha;
   hofos?: TarefaCriada;
   card?: { numero: number; url: string | null };
+  /** Perguntas da equipe que já foram para a thread. */
+  perguntasAvisadas?: string[];
   /** Concluíram o card no kanban ou a task no HofOS. */
   pronto?: { por: 'kanban' | 'hofos'; em: string; avisado: boolean };
   /** O card saiu de Concluído: só um fim depois disto vale. */
@@ -375,6 +378,8 @@ export interface Quadro {
     imagens: ImagemDoTicket[];
   }): Promise<{ numero: number; url: string | null }>;
   comentar(numero: number, c: { autor: string; texto: string; imagens: ImagemDoTicket[] }): Promise<void>;
+  /** Perguntas da equipe ainda sem resposta. */
+  perguntas(numero: number): Array<{ id: string; texto: string; seguiuCom?: string }>;
   /** Undefined: o card foi apagado. */
   concluido(numero: number): boolean | undefined;
 }
@@ -637,6 +642,26 @@ export function criarTickets(deps: DependenciasDosTickets) {
     }
   }
 
+  /** A equipe não espera a resposta, mas quem pediu precisa ver a pergunta: ela vai para a thread do ticket. */
+  async function levarPerguntas(): Promise<void> {
+    for (const t of [...tickets.values()]) {
+      if (t.estado !== 'registrado' || !t.card) continue;
+      for (const p of quadro.perguntas(t.card.numero)) {
+        if (t.perguntasAvisadas?.includes(p.id)) continue;
+        const partes = [
+          'Surgiu uma dúvida sobre este pedido:',
+          // O Slack corta mensagem longa: o fim, com o que a equipe está fazendo, precisa caber.
+          p.texto.length > 2_300 ? `${p.texto.slice(0, 2_300)}… (continua no card)` : p.texto,
+          ...(p.seguiuCom ? [`*Ninguém está parado.* Enquanto isso: ${p.seguiuCom}`] : ['*Ninguém está parado*, a equipe segue com a opção mais segura.']),
+          `Responde aqui na conversa${t.card.url ? `, ou nos comentários do card: ${t.card.url}` : ''}`,
+        ];
+        await falar(t, partes.join('\n\n'));
+        t.perguntasAvisadas = [...(t.perguntasAvisadas ?? []), p.id];
+        await salvar(t);
+      }
+    }
+  }
+
   async function processar(t: Ticket): Promise<void> {
     if (ocupados.has(t.chave)) return;
     ocupados.add(t.chave);
@@ -689,6 +714,7 @@ export function criarTickets(deps: DependenciasDosTickets) {
 
     async retomar(): Promise<void> {
       await conferirProntos().catch((err: Error) => console.error('[tickets] não consegui conferir o que ficou pronto:', err.message));
+      await levarPerguntas().catch((err: Error) => console.error('[tickets] não consegui levar a pergunta para a thread:', err.message));
       for (const t of [...tickets.values()]) if (pendente(t) && t.proximaEm <= Date.now()) await processar(t);
     },
 

@@ -1,0 +1,16 @@
+diff --git a/shared/activity.ts b/shared/activity.ts
+index 7513d3c..3bf4bc8 100644
+--- a/shared/activity.ts
++++ b/shared/activity.ts
+@@ -763,6 +763,11 @@ export function describeTool(name: string, rawInput: unknown): ActivityDescripti
+     case 'PushNotification':
+     case 'SendUserFile':
+       return make('communicate', '📣', tr('Enviando algo para você'));
++    // Equipe do kanban: a pergunta não para o agente, então não é um 'ask' (que espera resposta no terminal).
++    case 'mcp__kanban__perguntar':
++      return make('communicate', '❓', `Perguntou: ${str(input.pergunta)}`, str(input.pergunta));
++    case 'mcp__kanban__comentar':
++      return make('communicate', '💬', str(input.texto) || 'Comentou no card', str(input.texto));
+     default:
+       if (name.startsWith('mcp__')) return describeMcp(name, input);
+       return make('other', '🛠️', tr('Usando {0}', [name]));

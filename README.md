@@ -65,7 +65,8 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 
 - **Projetos:** todo card pertence a um projeto (tela **Projetos**), com um ou mais repositórios. Ao cadastrar, a equipe abre um card que clona tudo, mapeia o código, sobe o ambiente de teste e tira prints. Só depois disso o projeto aceita tarefas.
 - **Você decide quando começa:** card novo, do painel ou de webhook, nasce no Backlog. Nada roda até alguém arrastar para o Orquestrador.
-- **Perguntas:** quando falta uma decisão, o agente pergunta no card e para. A sua resposta, no campo de comentário, continua a mesma conversa.
+- **Perguntas não param o trabalho:** quando falta uma decisão, o agente pergunta no card, diz com o que vai seguir e continua. Se a escolha envolver acesso a dados, dinheiro, cliente ou algo difícil de desfazer, ele segue com a opção mais restrita. A pergunta aparece no card, no menu, no Escritório e, se o card veio de um ticket, na thread do Slack.
+- **Responder:** nos comentários do card (ou na thread do ticket), quando quiser. A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
 - **Ajustes:** em *Sua aprovação*, comente o que mudar e arraste de volta para o Orquestrador.
 - **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
 - **Isolamento:** cada card tem a própria pasta (git worktree), branch (`habblaud/<nº>-<título>`) e faixa de portas. Subtarefas em repositórios diferentes andam juntas; no mesmo repositório, uma por vez.
@@ -198,7 +199,7 @@ Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depo
 2. um card no Backlog do kanban deste servidor (projeto de `ESTAGIARIO_KANBAN_PROJETO`, padrão `hofos`), com as imagens anexadas. Nenhum agente começa sozinho: uma pessoa arrasta o card;
 3. uma confirmação curta na thread, com uma pergunta se faltar algo essencial.
 
-**Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso ele não manda atualização. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
+**Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso, só escreve na thread se a equipe tiver uma pergunta (uma vez cada); o que responderem lá vale como resposta no card. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
 
 O que escreverem na thread e importar para a tarefa vira comentário na task e no card, com autor e anexos.
 
@@ -229,7 +230,7 @@ O que escreverem na thread e importar para a tarefa vira comentário na task e n
 
 ## Escritório (Habblaud)
 
-O [Habblaud](https://github.com/marmottajr/habblaud) (MIT, fixado na v1.0.3 no `Dockerfile`) roda dentro do container e lê as sessões persistentes do Claude Code e do Codex. Os pedidos do HofOS são efêmeros e aparecem no painel **Agentes**, não como sessões no escritório. Cada agente da equipe aparece na sala do card, com o nome e a subtarefa. Os medidores de 5 h e da semana mostram o uso da conta Claude do chat e da equipe.
+O [Habblaud](https://github.com/marmottajr/habblaud) (MIT, fixado na v1.0.3 no `Dockerfile`) roda dentro do container e lê as sessões persistentes do Claude Code e do Codex. Os pedidos do HofOS são efêmeros e aparecem no painel **Agentes**, não como sessões no escritório. Cada agente da equipe aparece na sala do card, com o nome e a subtarefa. O balão mostra o que ele perguntou ou comentou (`escritorio/perguntas.patch`, aplicado no build), e as perguntas sem resposta ficam num aviso no topo (`public/escritorio-perguntas.js`, posto na página pelo portão). Os medidores de 5 h e da semana mostram o uso da conta Claude do chat e da equipe.
 
 - **Como abrir:** item **Escritório** no menu, ou `/escritorio` no endereço do Habblaud. Com o login do Habblaud feito, ele emite um passe de uso único (60 s) e abre o domínio do escritório já logado — sem segunda senha.
 - O Habblaud escuta só em `127.0.0.1:4747`. A porta `4748` (`ESCRITORIO_PORTA`) é um portão do próprio servidor: confere o cookie do escritório em toda requisição e repassa ao Habblaud (inclusive o tempo real, SSE). Sem login, a página volta para `/escritorio` (`APP_URL`) e a API responde 401.

@@ -68,7 +68,7 @@ fluxo.usarExecutor(async (p) => {
   const abortado = new Promise<'abortado'>((r) => p.abort.signal.addEventListener('abort', () => r('abortado')));
   const r = await Promise.race([Promise.resolve(roteiro(p)).then(() => 'fim' as const), abortado]);
   if (r === 'abortado') return { ok: false, erro: 'abortado' };
-  return p.ctx.resultado || p.ctx.pergunta ? { ok: true, passos: 3 } : { ok: false, erro: 'o agente encerrou sem entregar a etapa' };
+  return p.ctx.resultado ? { ok: true, passos: 3 } : { ok: false, erro: 'o agente encerrou sem entregar a etapa' };
 });
 
 const anexar = async (p: Pedido, legenda: string) =>
@@ -214,27 +214,125 @@ test('reprovado volta para os devs e, no limite, chama a pessoa', async () => {
   assert.deepEqual(chamadas.map((c) => c.chave), ['missao', `s${antes + 1}`, 'teste']);
 });
 
-test('pergunta pausa o card e a resposta retoma a mesma sessão', async () => {
+const perguntar = (p: Pedido, texto: string, seguiuCom: string) =>
+  loja.comentar(p.ctx.card, { autor: p.ctx.autor, papel: p.ctx.papel, tipo: 'pergunta', texto, seguiuCom, chave: p.ctx.chave });
+
+test('pergunta não para o card: sem resposta, ele chega na aprovação com a pergunta à vista', async () => {
+  roteiro = (p) => {
+    if (p.ctx.chave === 'missao') perguntar(p, 'Data de criação ou de fechamento?', 'a de criação');
+    return caminhoFeliz(p);
+  };
+  const card = novoCard('Ninguém respondeu');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao', 'aprovação sem resposta');
+  const resumo = fluxo.quadro().cards.find((c) => c.id === card.id)!;
+  assert.deepEqual(resumo.perguntas.map((p) => p.autor), ['Orquestrador']);
+  assert.match(chamadas.at(-1)!.prompt, /ainda sem resposta.*criação ou de fechamento.*seguiu com: a de criação/);
+  fluxo.moverCard(card, 'concluido');
+  assert.equal(loja.perguntasAbertas(card).length, 0, 'concluir aceita o que foi feito');
+});
+
+test('resposta durante a etapa que perguntou entra na mesma sessão', async () => {
   chamadas.length = 0;
   roteiro = (p) => {
-    if (p.ctx.chave === 'missao' && !p.sessao) {
-      p.ctx.pergunta = 'Data de criação ou de fechamento?';
-      loja.comentar(p.ctx.card, { autor: p.ctx.autor, papel: p.ctx.papel, tipo: 'pergunta', texto: p.ctx.pergunta });
-      return;
-    }
-    return caminhoFeliz(p);
+    if (p.ctx.chave !== 'missao' || p.sessao) return caminhoFeliz(p);
+    perguntar(p, 'Data de criação ou de fechamento?', 'a de criação');
+    return new Promise<void>(() => undefined);
   };
   const card = novoCard('Com dúvida');
   fluxo.moverCard(card, 'orquestrador');
-  await ate(() => card.estado === 'aguardando', 'pergunta');
-  assert.equal(card.motivo, 'Data de criação ou de fechamento?');
+  await ate(() => loja.perguntasAbertas(card).length === 1, 'pergunta');
+  assert.equal(card.estado, 'rodando');
   fluxo.comentarComoPessoa(card, 'De fechamento', []);
   await ate(() => card.coluna === 'aprovacao', 'aprovação depois da resposta');
   const [primeira, segunda] = chamadas;
-  assert.equal(primeira.sessao, undefined);
+  assert.deepEqual([primeira.chave, primeira.sessao, segunda.chave], ['missao', undefined, 'missao']);
   assert.ok(segunda.sessao);
-  assert.match(segunda.prompt, /De fechamento/);
+  assert.match(segunda.prompt, /criação ou de fechamento[\s\S]*a de criação[\s\S]*De fechamento/);
+  assert.equal(card.execucoes[0].status, 'resposta');
   assert.equal(card.comentarios.find((c) => c.texto === 'De fechamento')?.tipo, 'resposta');
+  assert.equal(chamadas.filter((c) => c.chave === 'missao').length, 2, 'a resposta não faz o card voltar depois');
+});
+
+test('resposta atrasada: o Orquestrador confere, e o trabalho continua ou muda', async () => {
+  chamadas.length = 0;
+  let travar = true;
+  const pergunta = (p: Pedido) => {
+    if (p.ctx.chave === 'missao' && !p.ctx.card.missao) perguntar(p, 'Azul ou verde?', 'azul');
+    if (p.ctx.chave === 's1' && travar) return new Promise<void>(() => undefined);
+    return caminhoFeliz(p);
+  };
+  roteiro = (p) => {
+    if (!p.ctx.card.conferencia) return pergunta(p);
+    p.ctx.resultado = { tipo: 'manter', resumo: 'Já está azul.' };
+  };
+  const card = novoCard('Resposta atrasada');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => chamadas.some((c) => c.chave === 's1') && card.subtarefas[1]?.status === 'feita', 's1 no meio e s2 feita');
+  travar = false;
+  fluxo.comentarComoPessoa(card, 'Azul mesmo', [], { autor: 'Leidi' });
+  assert.deepEqual([card.coluna, card.conferencia?.voltarPara], ['orquestrador', 'desenvolvimento']);
+  await ate(() => card.coluna === 'aprovacao', 'aprovação depois de conferir');
+  const conferencia = chamadas.find((c) => /Azul mesmo/.test(c.prompt) && c.chave === 'missao')!;
+  assert.match(conferencia.prompt, /manter_missao/);
+  const s1 = chamadas.filter((c) => c.chave === 's1');
+  assert.equal(s1.length, 2);
+  assert.ok(s1[1].sessao, 'o dev continua a sessão dele');
+  assert.equal(chamadas.filter((c) => c.chave === 's2').length, 1, 'o que estava feito fica');
+  assert.equal(card.conferencia, undefined);
+
+  // Já aprovado pelo Tester, e a resposta muda o pedido: só entra a subtarefa nova, com id nunca usado.
+  const outro = novoCard('Resposta que muda');
+  roteiro = pergunta;
+  fluxo.moverCard(outro, 'orquestrador');
+  await ate(() => outro.coluna === 'aprovacao', 'aprovado sem resposta');
+  roteiro = (p) => {
+    if (p.ctx.chave !== 'missao') return caminhoFeliz(p);
+    p.ctx.resultado = { tipo: 'missao', resumo: 'verde', analise: 'css', criterios: ['verde'], planoDeTeste: ['ver'], subtarefas: [{ papel: 'frontend', titulo: 'Verde', instrucoes: 'css', repos: ['crm-web'], dependeDe: [] }] };
+  };
+  fluxo.comentarComoPessoa(outro, 'Verde', []);
+  await ate(() => outro.coluna === 'aprovacao' && outro.subtarefas.length === 4, 'ajuste aprovado');
+  assert.deepEqual(outro.subtarefas.map((s) => s.id), ['s1', 's2', 's3', 's4']);
+});
+
+test('"pode seguir assim" fecha a pergunta sem interromper ninguém', async () => {
+  let soltar: () => void = () => undefined;
+  roteiro = async (p) => {
+    if (p.ctx.chave === 'missao') {
+      perguntar(p, 'Azul ou verde?', 'azul');
+      await new Promise<void>((r) => (soltar = r));
+    }
+    return caminhoFeliz(p);
+  };
+  const card = novoCard('Confirmado');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => loja.perguntasAbertas(card).length === 1, 'pergunta');
+  fluxo.comentarComoPessoa(card, 'Pode seguir assim.', [], { confirma: true });
+  assert.deepEqual([card.estado, loja.perguntasAbertas(card).length], ['rodando', 0]);
+  soltar();
+  await ate(() => card.coluna === 'aprovacao', 'seguiu direto');
+  assert.equal(card.execucoes.filter((e) => e.chave === 'missao').length, 1);
+});
+
+test('card que esperava resposta na versão anterior volta a andar', async () => {
+  chamadas.length = 0;
+  roteiro = caminhoFeliz;
+  const { id } = novoCard('Esperava');
+  await fluxo.pararEquipe();
+  const arquivo = path.join(raiz, `data/app/equipe/cards/${id}.json`);
+  const antigo = JSON.parse(await fs.readFile(arquivo, 'utf8'));
+  Object.assign(antigo, {
+    coluna: 'orquestrador', estado: 'aguardando', motivo: 'A ou B?',
+    retomadas: { missao: { reinicios: 0, inicio: antigo.criadoEm, sessao: 'sessao-antiga' } },
+    comentarios: [{ id: 'p1', em: antigo.criadoEm, autor: 'Orquestrador', papel: 'orquestrador', tipo: 'pergunta', texto: 'A ou B?' }],
+  });
+  await fs.writeFile(arquivo, JSON.stringify(antigo));
+  await fluxo.iniciarEquipe();
+  await ate(() => loja.obterCard(id).coluna === 'aprovacao', 'andou sozinho');
+  assert.equal(chamadas[0].sessao, 'sessao-antiga');
+  assert.match(chamadas[0].prompt, /não parar esperando resposta/);
+  assert.equal(loja.obterCard(id).motivo, undefined);
+  assert.deepEqual(loja.perguntasAbertas(loja.obterCard(id)).map((p) => p.texto), ['A ou B?'], 'a pergunta continua à vista');
 });
 
 test('parar interrompe, e tentar de novo continua a mesma sessão', async () => {

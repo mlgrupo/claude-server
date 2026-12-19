@@ -450,9 +450,12 @@ export function apagarCard(card: Card): void {
   anunciar({ evento: 'card.apagado', dados: {} }, card);
 }
 
+/** Perguntas da equipe que ninguém respondeu ainda. */
+export const perguntasAbertas = (card: Card) => card.comentarios.filter((c) => c.tipo === 'pergunta' && c.aberta);
+
 export function comentar(
   card: Card,
-  c: { autor: string; papel?: Papel; tipo: Comentario['tipo']; texto: string; prints?: Print[] },
+  c: { autor: string; papel?: Papel; tipo: Comentario['tipo']; texto: string; prints?: Print[]; seguiuCom?: string; chave?: string },
   ...outras: Mudanca[]
 ): Comentario {
   const comentario: Comentario = {
@@ -463,6 +466,9 @@ export function comentar(
     tipo: c.tipo,
     texto: mascarar(card.projetoId, c.texto).slice(0, 20_000),
     ...(c.prints?.length ? { prints: c.prints } : {}),
+    ...(c.tipo === 'pergunta' ? { aberta: true } : {}),
+    ...(c.seguiuCom ? { seguiuCom: mascarar(card.projetoId, c.seguiuCom).slice(0, 4_000) } : {}),
+    ...(c.chave ? { chave: c.chave } : {}),
   };
   card.comentarios.push(comentario);
   salvarCard(card, { evento: 'card.comentario', dados: { comentario } }, ...outras);

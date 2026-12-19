@@ -147,7 +147,10 @@
 .move select { color: var(--ink); }
 .banner { margin-top: 10px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--sunk); font-size: .92rem; overflow-wrap: anywhere; }
 .banner p { margin: 2px 0 0; }
-.banner.ask { background: var(--saffron-wash); color: var(--saffron-ink); }
+.banner.ask { background: var(--saffron-wash); color: var(--saffron-ink); max-height: 45vh; overflow: auto; }
+.banner.ask .row { margin-top: 10px; }
+.goes-on { font-size: .9rem; opacity: .9; }
+.say .goes-on { margin: 8px 0 0; }
 .banner.bad { background: var(--crimson-wash); color: var(--crimson); }
 .tabs { flex: none; display: flex; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--rule); overflow-x: auto; }
 .tabs button { border: 0; background: transparent; padding: .55rem .6rem; font-size: .92rem; color: var(--ink-2); white-space: nowrap; border-bottom: 2px solid transparent; }
@@ -276,6 +279,7 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 8
 .env-erro { color: var(--crimson); }
 .project .env-msg { color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .env-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; margin-bottom: 20px; border-radius: var(--radius-sm); background: var(--sunk); }
+.env-box .md { width: 100%; order: 1; max-height: 14em; overflow: auto; font-size: .88rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .env-box p { margin: 0; width: 100%; order: 1; font-size: .88rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .memory .tabs { padding: 0; margin-bottom: 14px; }
 .memory .md h1 { font-size: 1.2rem; } .memory .md h2 { font-size: 1.05rem; }

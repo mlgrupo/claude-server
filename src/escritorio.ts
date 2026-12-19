@@ -11,6 +11,9 @@
 // portão. O portão manda um Host interno que NÃO é loopback: para o Habblaud
 // o acesso é "de fora", então terminal, mensagens e aprovações ficam
 // desligados mesmo que alguém os ligue por engano. Só leitura.
+//
+// O portão também põe na página o quadro de perguntas da equipe
+// (public/escritorio-perguntas.js): elas ficam à vista até alguém responder.
 // =============================================================================
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -19,12 +22,16 @@ import { existsSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cookieDoEscritorio, sessaoDoEscritorioValida, usarPasseDoEscritorio } from './auth.js';
 import { agentEnv, config } from './config.js';
+import { listarCards, perguntasAbertas } from './equipe/loja.js';
 
 const PORTA_DO_HABBLAUD = 4747;
 /** Nome que o portão usa no Host: liberado no Habblaud, mas não é loopback. */
 const HOST_INTERNO = 'escritorio.habblaud.interno';
+const ROTA_DAS_PERGUNTAS = '/__equipe/perguntas';
+const SCRIPT_DAS_PERGUNTAS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'escritorio-perguntas.js');
 
 let processo: ChildProcess | null = null;
 let portao: http.Server | null = null;
@@ -143,7 +150,9 @@ function abrirPortao(): void {
     const url = new URL(req.url ?? '/', 'http://portao');
     if (url.pathname === '/__entrar') return entrar(url, res);
     if (!sessaoDoEscritorioValida(req)) return semLogin(req, res);
-    repassar(req, res);
+    if (url.pathname === ROTA_DAS_PERGUNTAS) return enviarPerguntas(res);
+    if (url.pathname === `${ROTA_DAS_PERGUNTAS}.js`) return void enviarScriptDasPerguntas(res);
+    repassar(req, res, req.method === 'GET' && (req.headers.accept ?? '').includes('text/html'));
   });
   // O Habblaud não usa WebSocket com o World desligado: upgrade não passa.
   portao.on('upgrade', (_req, socket) => socket.destroy());
@@ -190,14 +199,49 @@ function semLogin(req: http.IncomingMessage, res: http.ServerResponse): void {
   res.end(corpo);
 }
 
-function repassar(req: http.IncomingMessage, res: http.ServerResponse): void {
+function enviarPerguntas(res: http.ServerResponse): void {
+  const perguntas = listarCards().flatMap((card) =>
+    perguntasAbertas(card).map((p) => ({
+      id: p.id,
+      em: p.em,
+      autor: p.autor,
+      texto: p.texto,
+      seguiuCom: p.seguiuCom ?? null,
+      card: { numero: card.numero, titulo: card.titulo },
+      url: `${config.appUrl ?? `http://localhost:${config.port}`}/#/tarefas/${card.numero}`,
+    })),
+  );
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(perguntas.sort((a, b) => b.em.localeCompare(a.em))));
+}
+
+async function enviarScriptDasPerguntas(res: http.ServerResponse): Promise<void> {
+  const script = await fs.readFile(SCRIPT_DAS_PERGUNTAS).catch(() => null);
+  res.writeHead(script ? 200 : 404, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache' });
+  res.end(script ?? '');
+}
+
+/** A página do Habblaud, com o quadro de perguntas da equipe. */
+async function enviarPagina(volta: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const partes: Buffer[] = [];
+  for await (const parte of volta) partes.push(parte as Buffer);
+  const html = Buffer.concat(partes).toString('utf8').replace('</body>', `<script src="${ROTA_DAS_PERGUNTAS}.js" defer></script></body>`);
+  const { 'content-length': _tamanho, etag: _etag, 'last-modified': _data, ...headers } = volta.headers;
+  res.writeHead(volta.statusCode ?? 200, headers);
+  res.end(html);
+}
+
+function repassar(req: http.IncomingMessage, res: http.ServerResponse, pagina = false): void {
   const headers: http.OutgoingHttpHeaders = { ...req.headers, host: HOST_INTERNO };
   // O cookie do portão não interessa ao Habblaud.
   delete headers.cookie;
   if (headers.origin) headers.origin = `http://${HOST_INTERNO}`;
+  // A página é alterada aqui: precisa vir inteira e sem compressão.
+  if (pagina) for (const h of ['accept-encoding', 'if-none-match', 'if-modified-since', 'range']) delete headers[h];
   const ida = http.request(
     { host: '127.0.0.1', port: PORTA_DO_HABBLAUD, method: req.method, path: req.url, headers },
     (volta) => {
+      if (pagina && (volta.headers['content-type'] ?? '').includes('text/html')) return void enviarPagina(volta, res).catch(() => res.destroy());
       res.writeHead(volta.statusCode ?? 502, { ...volta.headers, 'X-Accel-Buffering': 'no' });
       volta.pipe(res);
     },

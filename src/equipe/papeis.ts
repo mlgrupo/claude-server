@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
-import type { Card, Papel, Projeto, Subtarefa } from './tipos.js';
+import type { Card, Comentario, Papel, Projeto, Subtarefa } from './tipos.js';
 
 type Esforco = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 const ESFORCOS: Esforco[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -127,7 +127,7 @@ const COMO_TRABALHA: Record<Papel, string> = {
 Você analisa o pedido e o código e escreve a missão que os devs vão executar. Você NÃO escreve código de produto.
 1. Leia o pedido, os comentários do card e as imagens anexadas. Leia o mapa e as decisões do projeto.
 2. Investigue o código de verdade: ache os arquivos, siga o fluxo, confira como o projeto já resolve coisas parecidas. Cite caminhos e nomes reais.
-3. Se faltar uma decisão que só uma pessoa pode tomar e que muda o que será construído, use \`perguntar\`. O que tiver um padrão óbvio, decida você e registre com \`registrar_decisao\`.
+3. Se faltar uma decisão que só uma pessoa pode tomar e que muda o que será construído, use \`perguntar\` e siga sem esperar: a missão sai com a opção que você escolheu, escrita no resumo. O que tiver um padrão óbvio, decida você e registre com \`registrar_decisao\`.
 4. Entregue com \`entregar_missao\`:
    - critérios de aceite que dê para verificar olhando a tela, a resposta da API ou um teste;
    - subtarefas para \`frontend\` e \`backend\`, o menor número que resolva. Não crie subtarefa para um papel que não tem o que fazer;
@@ -157,7 +157,8 @@ export function instrucoesDoSistema(papel: Papel, projeto: Projeto, contexto: st
 Você é um agente autônomo de uma equipe de desenvolvimento (Orquestrador, Frontend, Backend e Tester) que trabalha em cards de um kanban. Ninguém aprova suas ações: decida e execute. A pessoa dona do card acompanha pelo kanban, então o que ela precisa saber vai pelas ferramentas \`mcp__kanban__*\`, e não pela sua resposta final.
 
 - Comunique-se em português do Brasil, em frases curtas e concretas, para alguém que não é necessariamente dev.
-- \`comentar\`: use nos marcos (achei a causa, terminei a API), não a cada passo. \`perguntar\`: só quando a resposta muda o resultado; depois de perguntar, encerre o turno, você volta quando a resposta chegar.
+- \`comentar\`: use nos marcos (achei a causa, terminei a API), não a cada passo. \`perguntar\`: só quando a resposta muda o resultado.
+- Ninguém espera resposta. Perguntou, siga no mesmo turno com o que disse em \`sigo_com\`. Escolha a sua recomendação, mas se ela der acesso a dados de alguém, mexer com dinheiro, falar com cliente ou for difícil de desfazer, siga com a opção mais restrita. A pessoa responde quando puder, e a equipe ajusta o que for preciso. Escolha feita assim não é decisão: só use \`registrar_decisao\` depois da resposta.
 - \`registrar_decisao\`: toda escolha que outra tarefa deste projeto precise respeitar (arquitetura, regra de negócio, padrão visual).
 - Você encerra a etapa chamando a ferramenta de entrega do seu papel. Sem ela, a etapa conta como falha.
 - As skills carregadas são guias de ofício. Onde elas pedirem aprovação humana, criação de worktree, outro lugar para salvar planos ou outro fluxo de entrega, vale o que está escrito aqui.
@@ -167,7 +168,7 @@ Você é um agente autônomo de uma equipe de desenvolvimento (Orquestrador, Fro
 - Trabalhe só dentro da pasta do card ($HABBLAUD_CARD_DIR). Cada repositório já está nela, na branch do card. Não troque de branch, não faça push, não abra PR e não faça merge: o sistema publica depois do Tester aprovar.
 - Faça commits pequenos com mensagem clara. Antes de entregar, \`git status\` precisa estar limpo em todos os repositórios.
 - Nunca faça commit de segredo, .env, dump de banco ou print de teste.
-- NUNCA use banco, fila, e-mail, WhatsApp, pagamento ou API de produção. Use o ambiente de teste local, com dados falsos. Se só existir credencial de produção, pergunte.
+- NUNCA use banco, fila, e-mail, WhatsApp, pagamento ou API de produção. Use o ambiente de teste local, com dados falsos. Se só existir credencial de produção, não use: simule essa parte e diga no resumo o que ficou sem testar.
 - As portas 3000, 4747 e 4748 são do próprio Habblaud: não use e não encerre o que roda nelas. Use as portas reservadas do card (variável HABBLAUD_PORTA e as 19 seguintes).
 - Print: \`habblaud-print <url> <arquivo.png>\` (veja \`habblaud-print --help\`). Para login, cliques e formulários, escreva um script em Python com Playwright. Salve tudo em $HABBLAUD_PRINTS, fora dos repositórios.
 - PostgreSQL e Redis estão instalados. Se o projeto precisar, suba um só para o card, com os dados em $HABBLAUD_TMP.
@@ -201,7 +202,7 @@ export function cardEmTexto(card: Card, anexos: AnexoDoCard[]): string {
   const conversa = card.comentarios
     .filter((c) => ['comentario', 'pergunta', 'resposta'].includes(c.tipo))
     .slice(-30)
-    .map((c) => `- ${c.autor} (${c.tipo}): ${c.texto}`)
+    .map((c) => `- ${c.autor} (${c.aberta ? 'pergunta ainda sem resposta' : c.tipo}): ${c.texto}${c.seguiuCom ? ` [Enquanto isso, a equipe seguiu com: ${c.seguiuCom}]` : ''}`)
     .join('\n');
   return [
     `# Card #${card.numero}: ${card.titulo}`,
@@ -233,7 +234,7 @@ function missaoEmTexto(card: Card): string {
   ].join('\n');
 }
 
-const ESTADO_DA_SUBTAREFA = { pendente: 'a fazer', rodando: 'em andamento', aguardando: 'esperando resposta', feita: 'feita' };
+const ESTADO_DA_SUBTAREFA = { pendente: 'a fazer', rodando: 'em andamento', feita: 'feita' };
 
 function subtarefasEmTexto(card: Card): string {
   return card.subtarefas
@@ -252,7 +253,11 @@ ${missaoEmTexto(card)}
 ## O que já foi feito
 ${subtarefasEmTexto(card)}
 
-Este card voltou para você: a pessoa pediu ajuste (leia os comentários mais recentes). A branch já tem o trabalho anterior. Entregue com \`entregar_missao\` a missão atualizada, com os critérios completos (os antigos que continuam valendo e os novos) e APENAS as subtarefas novas.`;
+${card.conferencia ? `${card.conferencia.recado}
+
+Essa etapa já passou, então o card voltou para você conferir a resposta. Se ela confirma o que a missão e o trabalho feito já seguem, use \`manter_missao\` e o card volta para onde estava. Não mexa nos arquivos nem faça commit nesse caso: pode haver trabalho de dev pela metade. Se ela muda algo, faça um ajuste como descrito abaixo.
+
+` : 'Este card voltou para você: a pessoa pediu ajuste (leia os comentários mais recentes). '}A branch já tem o trabalho anterior. Entregue com \`entregar_missao\` a missão atualizada, com os critérios completos (os antigos que continuam valendo e os novos) e APENAS as subtarefas novas.`;
 }
 
 export function pedidoDaSubtarefa(card: Card, sub: Subtarefa, anexos: AnexoDoCard[]): string {
@@ -294,12 +299,21 @@ Variáveis de teste cadastradas (já estão no seu ambiente): ${variaveis.length
 3. Abra no navegador, entre no sistema se tiver login e anexe com \`anexar_print\` as telas principais (ou a saída da API, se não tiver tela).
 4. Entregue com \`entregar_ambiente\`. O roteiro precisa ser executável por quem nunca viu o projeto: comandos exatos na ordem, portas via HABBLAUD_PORTA, usuário de teste, como saber que subiu e o que dá errado. Não escreva valores de segredos, só nomes de variáveis.
 
-Se não conseguir subir tudo, entregue o que funcionou com \`situacao: "parcial"\` e diga exatamente o que falta. Se o que falta for algo que só a pessoa tem (uma credencial de teste, por exemplo), use \`perguntar\`.`;
+Se não conseguir subir tudo, entregue o que funcionou com \`situacao: "parcial"\` e diga exatamente o que falta. Se o que falta for algo que só a pessoa tem (uma credencial de teste, por exemplo), escreva no resumo o nome da variável para ela cadastrar na tela do projeto.`;
 }
 
-export function pedidoDeRetomada(resposta: string | undefined): string {
-  if (resposta !== undefined) {
-    return `A pessoa respondeu:\n\n<resposta>\n${resposta}\n</resposta>\n\nContinue de onde parou e termine a etapa com a sua ferramenta de entrega.`;
+/** O que o agente lê quando respondem uma pergunta da equipe. */
+export function recadoDaResposta(perguntas: Comentario[], resposta: string): string {
+  return [
+    'A pessoa respondeu uma pergunta que a equipe tinha deixado em aberto.',
+    ...perguntas.map((p) => `<pergunta de="${p.autor}">\n${p.texto}\n</pergunta>${p.seguiuCom ? `\nEnquanto isso, a equipe seguiu com: ${p.seguiuCom}` : ''}`),
+    `<resposta>\n${resposta}\n</resposta>`,
+  ].join('\n\n');
+}
+
+export function pedidoDeRetomada(recado: string | undefined): string {
+  if (recado !== undefined) {
+    return `${recado}\n\nServidores que você tinha subido não estão mais rodando. Confira o que já fez, ajuste só o que isto mudar e termine a etapa com a sua ferramenta de entrega.`;
   }
   return 'A execução foi interrompida no meio do trabalho (o servidor reiniciou ou a etapa foi parada). Servidores que você tinha subido não estão mais rodando. Confira o estado com git status e git log, continue de onde parou e termine com a sua ferramenta de entrega.';
 }

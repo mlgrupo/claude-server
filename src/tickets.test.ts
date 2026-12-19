@@ -33,7 +33,7 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
   const hofos: Array<{ f: string; a: Record<string, unknown> }> = [];
   const cards: Array<Record<string, unknown>> = [];
   const noCard: Array<{ autor: string; texto: string; imagens: unknown[] }> = [];
-  const kanban = { concluido: false as boolean | undefined };
+  const kanban = { concluido: false as boolean | undefined, perguntas: [] as ReturnType<Quadro['perguntas']> };
   const slack: Slack = {
     identidade: async () => ({ usuario: 'UBOT', time: 'T1' }),
     perfil: async (id) => ({ id, nome: id === 'UBOT' ? 'Estagiário' : 'Leidi Costa', daEquipe: id !== 'UFORA' }),
@@ -52,6 +52,7 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
   const quadro: Quadro = {
     enviar: async (c) => (cards.push(c), { numero: 7, url: null }),
     comentar: async (_n, c) => void noCard.push(c),
+    perguntas: () => kanban.perguntas,
     concluido: () => kanban.concluido,
   };
   const deps: DependenciasDosTickets = {
@@ -276,6 +277,22 @@ test('canal de tickets: registra uma vez só, responde pergunta, deixa passar co
   await atender({ ...ev, text: 'então registra isso', ts: '10.7', thread_ts: '10.2' }, false);
   assert.equal(criadas(m.hofos), 3);
   assert.deepEqual(tickets.lista().map((l) => l.situacao), ['registrado', 'registrado', 'ignorada', 'respondida', 'registrado']);
+});
+
+test('pergunta da equipe vai para a thread uma vez só, e continua marcada depois de um reinício', async (t) => {
+  const m = await montar(t);
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir(mensagem);
+  m.falas.length = 0;
+  m.kanban.perguntas = [{ id: 'p1', texto: `**Quem** pode representar? ${'x'.repeat(4_000)}`, seguiuCom: 'só quem já tem acesso' }];
+  await tickets.retomar();
+  await tickets.retomar();
+  assert.equal(m.falas.length, 1);
+  assert.equal(m.falas[0].thread, mensagem.ts);
+  assert.match(m.falas[0].texto, /\*Quem\* pode representar\?[\s\S]*Enquanto isso: só quem já tem acesso[\s\S]*Responde aqui/, 'pergunta longa não corta o fim');
+  await criarTickets(m.deps).iniciar();
+  await new Promise((ok) => setTimeout(ok, 30));
+  assert.equal(m.falas.length, 1);
 });
 
 test('na dúvida ele não responde nem registra: espera a decisão, e aprende com ela', async (t) => {

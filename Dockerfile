@@ -24,7 +24,10 @@ WORKDIR /src
 RUN git init -q . \
  && git remote add origin https://github.com/marmottajr/habblaud.git \
  && git fetch -q --depth 1 origin "$HABBLAUD_COMMIT" \
- && git checkout -q FETCH_HEAD \
+ && git checkout -q FETCH_HEAD
+# O balão do personagem mostra o que a equipe perguntou e comentou no card.
+COPY escritorio/perguntas.patch /tmp/perguntas.patch
+RUN git apply /tmp/perguntas.patch \
  && npm ci --no-audit --no-fund \
  && npm run build
 

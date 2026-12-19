@@ -37,6 +37,12 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   await quadro.comentar(numero, { autor: 'Eros', texto: 'é no celular', imagens: [] });
   assert.equal(card.comentarios[1].texto, 'é no celular');
 
+  // Com pergunta da equipe em aberto, o que escreverem na thread é a resposta.
+  loja.comentar(card, { autor: 'Orquestrador', papel: 'orquestrador', tipo: 'pergunta', texto: 'Qual tela?', seguiuCom: 'a do dia', chave: 'missao' });
+  assert.deepEqual(quadro.perguntas(numero).map((p) => [p.texto, p.seguiuCom]), [['Qual tela?', 'a do dia']]);
+  await quadro.comentar(numero, { autor: 'Leidi', texto: 'a do mês', imagens: [] });
+  assert.deepEqual([card.comentarios.at(-1)?.tipo, card.comentarios.at(-1)?.autor, quadro.perguntas(numero).length], ['resposta', 'Leidi', 0]);
+
   assert.equal(quadro.concluido(numero), false);
   card.coluna = 'concluido';
   assert.equal(quadro.concluido(numero), true);

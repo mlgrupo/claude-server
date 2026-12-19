@@ -17,9 +17,9 @@ export const NOME_DA_COLUNA: Record<Coluna, string> = {
 
 /**
  * parado: ninguém trabalha nele. fila: esperando um agente livre. rodando: em execução.
- * aguardando: um agente fez uma pergunta e espera a resposta. erro: parou e precisa de alguém.
+ * erro: parou e precisa de alguém. Pergunta em aberto não para o card: ela mora no comentário.
  */
-export type Estado = 'parado' | 'fila' | 'rodando' | 'aguardando' | 'erro';
+export type Estado = 'parado' | 'fila' | 'rodando' | 'erro';
 
 export const PRIORIDADES = ['urgente', 'alta', 'media', 'baixa'] as const;
 export type Prioridade = (typeof PRIORIDADES)[number];
@@ -71,6 +71,12 @@ export interface Comentario {
   tipo: TipoDeComentario;
   texto: string;
   prints?: Print[];
+  /** Só em pergunta: ninguém respondeu ainda. */
+  aberta?: boolean;
+  /** Só em pergunta: o que a equipe faz enquanto a resposta não chega. */
+  seguiuCom?: string;
+  /** Só em pergunta: a etapa em que ela foi feita (missao, teste, ambiente ou id da subtarefa). */
+  chave?: string;
 }
 
 export interface Subtarefa {
@@ -80,7 +86,7 @@ export interface Subtarefa {
   instrucoes: string;
   repos: string[];
   dependeDe: string[];
-  status: 'pendente' | 'rodando' | 'aguardando' | 'feita';
+  status: 'pendente' | 'rodando' | 'feita';
   /** 1 = missão original; 2 em diante = correções pedidas pelo Tester ou por você. */
   rodada: number;
   resumo?: string;
@@ -106,7 +112,8 @@ export interface Execucao {
   /** missao | teste | ambiente | id da subtarefa. */
   chave: string;
   titulo: string;
-  status: 'rodando' | 'ok' | 'erro' | 'parada' | 'pergunta' | 'interrompida';
+  /** resposta: parou para ler o que a pessoa respondeu. pergunta: só em cards antigos, quando a pergunta encerrava a etapa. */
+  status: 'rodando' | 'ok' | 'erro' | 'parada' | 'resposta' | 'pergunta' | 'interrompida';
   inicio: string;
   fim?: string;
   passos?: number;
@@ -119,10 +126,10 @@ export interface Entrega {
   em: string;
 }
 
-/** Ponto de retomada de uma etapa: a sessão do Claude e, se houve pergunta, a resposta. */
+/** Ponto de retomada de uma etapa: a sessão do Claude e o que chegou para ela enquanto isso (a resposta de uma pergunta). */
 export interface Retomada {
   sessao?: string;
-  resposta?: string;
+  recado?: string;
   /** Quantas vezes o servidor reiniciou no meio desta etapa. */
   reinicios: number;
   inicio: string;
@@ -139,7 +146,7 @@ export interface Card {
   prioridade: Prioridade;
   coluna: Coluna;
   estado: Estado;
-  /** Por que está em erro, ou a pergunta em aberto. */
+  /** Por que está em erro. */
   motivo?: string;
   ordem: number;
   origem: 'painel' | 'webhook' | 'sistema';
@@ -151,6 +158,8 @@ export interface Card {
   subtarefas: Subtarefa[];
   criterios?: CriterioTestado[];
   retomadas: Record<string, Retomada>;
+  /** Responderam uma pergunta de uma etapa que já passou: o Orquestrador confere se algo muda. */
+  conferencia?: { recado: string; voltarPara: Coluna };
   comentarios: Comentario[];
   execucoes: Execucao[];
   entrega?: Entrega;

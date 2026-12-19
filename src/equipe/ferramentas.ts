@@ -30,6 +30,7 @@ export interface Problema {
 }
 
 export type Resultado =
+  | { tipo: 'manter'; resumo: string }
   | { tipo: 'missao'; resumo: string; analise: string; criterios: string[]; planoDeTeste: string[]; subtarefas: SubtarefaPlanejada[] }
   | { tipo: 'tarefa'; resumo: string }
   | { tipo: 'veredito'; aprovado: boolean; resumo: string; criterios: CriterioTestado[]; problemas: Problema[] }
@@ -47,7 +48,6 @@ export interface Contexto {
   /** Quando a etapa começou (vale entre retomadas). */
   inicio: string;
   resultado?: Resultado;
-  pergunta?: string;
 }
 
 const ok = (text: string) => ({ content: [{ type: 'text' as const, text }] });
@@ -144,13 +144,15 @@ export function servidorDoKanban(ctx: Contexto) {
     ),
     tool(
       'perguntar',
-      'Faz uma pergunta para a pessoa dona do card e pausa a etapa. Use só quando a resposta muda o resultado e não há padrão razoável. Junte tudo em uma pergunta, com as opções e a sua recomendação.',
-      { pergunta: texto(4000) },
+      'Faz uma pergunta para a pessoa dona do card SEM parar o trabalho: você diz com o que vai seguir e continua. Use só quando a resposta muda o resultado e não há padrão óbvio. Junte tudo em uma pergunta, com as opções.',
+      {
+        pergunta: texto(4000),
+        sigo_com: texto(1500).describe('O que você vai fazer enquanto a resposta não chega, em uma ou duas frases simples'),
+      },
       (a) =>
         seguro(async () => {
-          ctx.pergunta = a.pergunta;
-          comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'pergunta', texto: a.pergunta });
-          return ok('Pergunta publicada. Encerre o turno agora: você será chamado de novo com a resposta.');
+          comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'pergunta', texto: a.pergunta, seguiuCom: a.sigo_com, chave: ctx.chave });
+          return ok('Pergunta publicada. Não espere a resposta: continue agora com o que você disse em sigo_com e termine a etapa. Se a pessoa responder, você será avisado.');
         }),
     ),
     tool(
@@ -200,6 +202,17 @@ export function servidorDoKanban(ctx: Contexto) {
         const problema = conferirMissao(ctx.projeto, r) ?? (await faltaCommit(ctx));
         if (problema) return recusa(problema);
         ctx.resultado = r;
+        return ok(ENTREGUE);
+      }),
+  );
+
+  const manter = tool(
+    'manter_missao',
+    'A resposta da pessoa não muda a missão: devolve o card para onde estava e o trabalho continua. Encerra a sua etapa.',
+    { resumo: texto(1500).describe('Por que nada muda, em uma ou duas frases simples') },
+    (a) =>
+      seguro(async () => {
+        ctx.resultado = { tipo: 'manter', resumo: a.resumo };
         return ok(ENTREGUE);
       }),
   );
@@ -269,6 +282,6 @@ export function servidorDoKanban(ctx: Contexto) {
       }),
   );
 
-  const entrega = ctx.chave === 'ambiente' ? ambiente : ctx.chave === 'missao' ? missao : ctx.chave === 'teste' ? veredito : tarefa;
-  return createSdkMcpServer({ name: 'kanban', version: '1.0.0', tools: [...comuns, entrega], alwaysLoad: true });
+  const entrega = ctx.chave === 'ambiente' ? [ambiente] : ctx.chave === 'missao' ? [missao, ...(ctx.card.conferencia ? [manter] : [])] : ctx.chave === 'teste' ? [veredito] : [tarefa];
+  return createSdkMcpServer({ name: 'kanban', version: '1.0.0', tools: [...comuns, ...entrega], alwaysLoad: true });
 }
