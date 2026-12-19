@@ -516,6 +516,35 @@ test('travas em dois repositórios: uma volta só para consertar tudo, sem gasta
   }
 });
 
+test('publicaram o card por fora, em cima de outra base: ele se conclui sem publicar de novo', async () => {
+  let segurar: (() => void) | undefined;
+  let testes = 0;
+  roteiro = async (p) => {
+    if (p.ctx.chave === 'teste' && ++testes === 2) await new Promise<void>((r) => (segurar = r));
+    if (!p.ctx.chave.startsWith('s')) return caminhoFeliz(p);
+    commit(p, p.ctx.card.subtarefas.find((s) => s.id === p.ctx.chave)!.repos[0], `por-fora-${p.ctx.chave}.txt`);
+    p.ctx.resultado = { tipo: 'tarefa', resumo: 'pronta' };
+  };
+  const card = novoCard('Publicado por fora');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação');
+  fluxo.moverCard(card, 'testes');
+  await ate(() => segurar, 'testando de novo');
+  await outroDevPublica('crm-web', 'base-nova.txt', 'x');
+  for (const r of ['crm-api', 'crm-web']) {
+    const pasta = await fs.mkdtemp(path.join(raiz, 'por-fora-'));
+    git(pasta, 'clone', '-q', path.join(raiz, 'origem', r), '.');
+    git(pasta, 'checkout', '-q', card.entrega!.branch);
+    git(pasta, 'rebase', '-q', 'origin/main');
+    git(pasta, 'push', '-q', 'origin', 'HEAD:main');
+  }
+  const antes = naMain('crm-web');
+  segurar!();
+  await ate(() => card.coluna === 'concluido', 'concluído sozinho');
+  assert.deepEqual(naMain('crm-web'), antes);
+  assert.equal(card.entrega?.repos.every((r) => r.principal), true);
+});
+
 test('concluído sem entrar na main: mostra isso e publica depois, mesmo com a pasta já apagada', async () => {
   roteiro = caminhoFeliz;
   const card = novoCard('Ficou de fora');

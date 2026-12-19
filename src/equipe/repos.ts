@@ -221,9 +221,11 @@ export async function publicar(projeto: Projeto, card: Card, corpoDoPr: string):
       const alvo = await branchPadrao(pastaBase(projeto, repo), repo);
       item.alvo = alvo;
       entrega.branch = await git(arvore, 'rev-parse', '--abbrev-ref', 'HEAD');
-      item.commits = Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`));
+      await buscarDoGitHub(projeto, arvore);
+      item.commits = await faltaEntrar(arvore, alvo);
       if (!item.commits) {
-        if (anterior?.principal) entrega.repos.push(anterior); // já entrou numa aprovação anterior
+        // Já entrou: numa aprovação anterior ou porque alguém publicou por fora.
+        if (anterior?.commits) entrega.repos.push({ ...anterior, alvo, principal: anterior.principal ?? (await git(arvore, 'rev-parse', `origin/${alvo}`)) });
         continue;
       }
       entrega.repos.push(item);
@@ -298,9 +300,18 @@ export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSi
   });
 }
 
+const buscarDoGitHub = (projeto: Projeto, arvore: string) => emFila(projeto.id, () => rodar('git', ['fetch', 'origin'], arvore, { limiteMs: 10 * 60_000 }));
+
+/** Quantos commits do card ainda não estão na branch principal, contando como iguais os que entraram por cima de outra base. */
+const faltaEntrar = async (arvore: string, alvo: string) => (await git(arvore, 'cherry', `origin/${alvo}`, 'HEAD')).split('\n').filter((l) => l.startsWith('+')).length;
+
 /** Põe os commits do card em cima do que está hoje na branch principal. Se já estão lá, marca `principal`. */
 async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: string, item: RepoEntregue): Promise<void> {
-  await emFila(projeto.id, () => rodar('git', ['fetch', 'origin'], arvore, { limiteMs: 10 * 60_000 }));
+  await buscarDoGitHub(projeto, arvore);
+  if (!(await faltaEntrar(arvore, alvo))) {
+    item.principal = await git(arvore, 'rev-parse', `origin/${alvo}`);
+    return;
+  }
   if (item.pr) {
     // Aceitaram o pull request no site.
     const aceito = await rodar('gh', ['pr', 'view', item.pr, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid // ""'], arvore).catch(() => '');

@@ -433,8 +433,10 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
       card,
       { autor: 'Sistema', tipo: 'entrega', texto: textoDaEntrega(card) },
       { evento: 'card.entrega', dados: { entrega: card.entrega } },
-      ...(segue ? [...mudarColuna(card, 'aprovacao'), ...mudarEstado(card, 'parado')] : []),
+      // Se tudo já está na branch principal, não há o que aprovar.
+      ...(segue ? [...mudarColuna(card, entrega.repos.length && !aPublicar(card).length ? 'concluido' : 'aprovacao'), ...mudarEstado(card, 'parado')] : []),
     );
+    if (card.coluna === 'concluido') await concluir(card);
     return;
   }
   await escreverMemoria(projeto, 'mapa', r.mapa);
