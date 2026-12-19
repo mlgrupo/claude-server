@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { ErroDeAgente } from './agentes.js';
 import { comoResponder, criarAtendimento, criarEstagiario, criarFonte, horaDoResumo, lerAgenda, type EventoDoSlack, type FonteDeTarefas, type Pergunta } from './estagiario.js';
-import { assinaturaValida, criarSlack, escreverTexto, lerTexto, type PerfilDoSlack, type Slack } from './slack.js';
+import { assinaturaValida, criarSlack, escreverTexto, lerTexto, semTravessao, type PerfilDoSlack, type Slack } from './slack.js';
 import { CODIGO_DE_TAREFA, acharPessoa, comHofOS, detalharTarefa, mapaEmTexto, montarMapa, semSegredos, type ChamarHofOS, type Mapa, type Tarefa } from './tarefas.js';
 
 const AGORA = Date.parse('2026-12-18T15:00:00-03:00');
@@ -115,6 +115,21 @@ test('reconhece quem pergunta pelo usuário do e-mail ou pelo nome, e não chuta
 });
 
 // ---- Texto do Slack ----
+
+test('nenhuma mensagem sai com travessão', () => {
+  for (const [antes, depois] of [
+    ['Pronto — a agenda abre', 'Pronto, a agenda abre'],
+    ['a agenda—que travava—abre', 'a agenda, que travava, abre'],
+    ['Ficou pronto! — Confere aí.', 'Ficou pronto! Confere aí.'],
+    ['das 10h – 12h, 10–12 pessoas', 'das 10h a 12h, 10 a 12 pessoas'],
+    ['dia 12/12 — 3 cards', 'dia 12/12, 3 cards'],
+    ['— primeira\n– segunda', '• primeira\n• segunda'],
+    ['HofOS - agenda', 'HofOS, agenda'],
+    ['pós-vendas e HOF-123', 'pós-vendas e HOF-123'],
+    ['Feito —', 'Feito'],
+  ]) assert.equal(semTravessao(antes), depois);
+  assert.equal(escreverTexto('Oi — tudo certo\n- item - com traço', new Map(), CODIGO_DE_TAREFA), 'Oi, tudo certo\n• item, com traço');
+});
 
 test('o texto do modelo nunca vira menção e só código conhecido vira link', () => {
   const links = new Map([['HOF-1', 'https://hofos.exemplo/admin?tab=esteira&task=HOF-1']]);

@@ -8,6 +8,7 @@
 import { comentarComoPessoa } from './equipe/fluxo.js';
 import { acharCard, comentar, guardarPrint, perguntasAbertas } from './equipe/loja.js';
 import type { Card, Print } from './equipe/tipos.js';
+import { aPublicar } from './equipe/repos.js';
 import { cardParaWebhook, receberCard } from './equipe/webhooks.js';
 import type { ImagemDoTicket, Quadro } from './tickets.js';
 
@@ -46,7 +47,22 @@ export function quadroDoServidor(projeto: string): Quadro {
     },
     concluido(numero) {
       const card = acharCard(String(numero));
-      return card && card.coluna === 'concluido';
+      // Fechado sem o código entrar na branch principal ainda não está pronto para quem pediu.
+      return card && card.coluna === 'concluido' && !aPublicar(card).length;
+    },
+    entregue(numero) {
+      const card = acharCard(String(numero));
+      if (!card) return '';
+      const veredito = [...card.comentarios].reverse().find((c) => c.tipo === 'veredito');
+      return [
+        card.missao?.resumo,
+        ...card.subtarefas.filter((s) => s.resumo).map((s) => `${s.titulo}: ${s.resumo!.slice(0, 1_500)}`),
+        veredito && `Teste final: ${veredito.texto.slice(0, 2_000)}`,
+        card.entrega?.repos.some((r) => r.principal) && 'A mudança acabou de ser publicada. Costuma levar alguns minutos para aparecer para quem usa.',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 12_000);
     },
   };
 }

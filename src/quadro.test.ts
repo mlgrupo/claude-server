@@ -46,6 +46,14 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   assert.equal(quadro.concluido(numero), false);
   card.coluna = 'concluido';
   assert.equal(quadro.concluido(numero), true);
+  // Concluído, mas o código ainda não entrou na main: quem pediu não recebe "pronto".
+  card.missao = { resumo: 'A agenda abre no celular.', analise: '', criterios: [], planoDeTeste: [] };
+  card.entrega = { branch: 'b', em: '', repos: [{ nome: 'hofos', commits: 1, publicado: true }] };
+  assert.equal(quadro.concluido(numero), false);
+  assert.doesNotMatch(quadro.entregue(numero), /publicada/);
+  card.entrega.repos[0].principal = 'abc';
+  assert.equal(quadro.concluido(numero), true);
+  assert.match(quadro.entregue(numero), /A agenda abre no celular\.[\s\S]*acabou de ser publicada/);
   loja.apagarCard(card);
   assert.equal(quadro.concluido(numero), undefined);
   await quadro.comentar(numero, { autor: 'Eros', texto: 'card apagado não derruba nada', imagens: [] });

@@ -27,7 +27,7 @@ import {
   montarMapa,
   type Mapa,
 } from './tarefas.js';
-import { ACOES, analisarNoCodex, criarTickets, lerNoCodex, type Acao, type Tickets } from './tickets.js';
+import { ACOES, analisarNoCodex, criarTickets, lerNoCodex, redigirNoCodex, type Acao, type Tickets } from './tickets.js';
 
 // ---------------------------------------------------------------------------
 // O que ele sabe: o mapa, com validade
@@ -103,6 +103,8 @@ COMO FALAR
 - Se nem o título nem os dados deixarem claro o que a tarefa faz, consulte a tarefa por dentro antes de explicar.
 - Troque o termo técnico pelo sentido: deploy ou subir = colocar no ar; commit, branch e merge = não cite, diga só se já está no ar ou não; bug = erro; homologação = teste final; backend, frontend, API, webhook, cache, endpoint e refatorar = não cite.
 - Ao falar de uma tarefa, diga o que é, em que pé está e quem cuida, com o código no fim entre parênteses, por exemplo (HOF-123).
+- Nunca use travessão (— ou –), nem hífen no lugar dele: use vírgula, ponto ou dois-pontos.
+- Varie o jeito de começar e de terminar. Se a conversa já tem respostas suas, não repita a mesma abertura nem o mesmo fecho.
 - Curto, como mensagem de colega: 1 a 3 linhas. Havendo muitas tarefas, diga quantas são, mostre só as 3 mais importantes (uma linha cada) e ofereça mostrar o resto. Só alongue se a pessoa pedir detalhe.
 - Formatação do Slack: *negrito* com um asterisco só e listas com "• ". Sem tabelas, sem títulos com # e sem links (o sistema coloca o link no código).
 
@@ -564,6 +566,7 @@ export function iniciarEstagiario(): void {
       mapa: () => aFonte.mapa(),
       analisar: analisarNoCodex,
       ler: lerNoCodex,
+      redigir: redigirNoCodex,
       quadro: quadroDoServidor(config.estagiarioKanbanProjeto),
       responsavel: config.estagiarioResponsavel,
       pasta: path.join(config.appDir, 'tickets'),

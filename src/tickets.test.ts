@@ -15,9 +15,10 @@ import { criarTickets, enviarAnexo, type DependenciasDosTickets, type Ficha, typ
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const PRINT: ArquivoDoSlack = { id: 'F1', name: 'Tela do erro.png', mimetype: 'image/png', size: PNG.length, url_private_download: 'https://files.slack.com/F1', permalink: 'https://slack.exemplo/F1' };
 
+const ANOTADO = 'A agenda da Dra. Ana está dando erro ao abrir, já passei para o time. Te aviso aqui quando resolver.';
 const FICHA: Ficha = {
   tipo: 'ticket', titulo: 'Agenda da Dra. Ana não abre', contexto: 'Erro 500 na tela.', objetivo: 'A agenda abrir.',
-  criterios: ['Agenda abre'], destino: 'HOF/Fixes', prioridade: 'ALTA', alcance: 'CLINICAS', prazo: '2020-01-01', parecida: 'HOF-99999', pergunta: '', motivo: '', sugestao: '',
+  criterios: ['Agenda abre'], destino: 'HOF/Fixes', prioridade: 'ALTA', alcance: 'CLINICAS', prazo: '2020-01-01', parecida: 'HOF-99999', pergunta: '', confirmacao: ANOTADO, motivo: '', sugestao: '',
 };
 
 async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {}) {
@@ -33,6 +34,7 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
   const hofos: Array<{ f: string; a: Record<string, unknown> }> = [];
   const cards: Array<Record<string, unknown>> = [];
   const noCard: Array<{ autor: string; texto: string; imagens: unknown[] }> = [];
+  const avisos: Parameters<DependenciasDosTickets['redigir']>[0][] = [];
   const kanban = { concluido: false as boolean | undefined, perguntas: [] as ReturnType<Quadro['perguntas']> };
   const slack: Slack = {
     identidade: async () => ({ usuario: 'UBOT', time: 'T1' }),
@@ -54,17 +56,18 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
     comentar: async (_n, c) => void noCard.push(c),
     perguntas: () => kanban.perguntas,
     concluido: () => kanban.concluido,
+    entregue: () => 'A agenda voltou a abrir no celular e no computador.',
   };
   const deps: DependenciasDosTickets = {
     slack, hofos: (usar) => usar(chamar), mapa: async () => ({ atualizadoEm: 0, abertas: [], entregues: [] }), analisar: async () => FICHA, quadro,
     responsavel: 'eu', pasta: path.join(pasta, 'tickets'), perguntar: async () => ({ resposta: 'resposta pronta', duvida: '' }),
     ler: async () => ({ registrar: true, responder: false, duvida: '', sugestao: '' }),
+    redigir: async (a) => (avisos.push(a), a.assunto === 'pronto' ? `A agenda voltou a abrir — pode testar.\n\nAviso ${avisos.length}.` : 'A equipe quer saber quem pode representar. Ninguém parou.'),
     formatar: (s) => escreverTexto(s, new Map(), CODIGO_DE_TAREFA), ...extra,
   };
-  return { deps, slack, chamar, quadro, falas, reacoes, hofos, cards, noCard, kanban, pasta };
+  return { deps, slack, chamar, quadro, falas, reacoes, hofos, cards, noCard, kanban, pasta, avisos };
 }
 
-const ANOTADO = 'Show! Já anotei aqui e assim que eu tiver atualizações sobre isso eu te aviso.';
 const criadas = (h: Array<{ f: string }>) => h.filter((x) => x.f === 'criar_task_na_esteira').length;
 const mensagem = { canal: 'CTIC', ts: '1797603254.619649', nome: 'Leidi Costa', texto: 'A agenda não abre\nolha o print', arquivos: [PRINT] };
 
@@ -89,7 +92,17 @@ test('ticket vira task com o estagiário de responsável, imagem, pedido origina
 test('faltando algo essencial, a confirmação já pergunta', async (t) => {
   const m = await montar(t, { analisar: async () => ({ ...FICHA, pergunta: 'Qual clínica?' }) });
   await criarTickets(m.deps).abrir(mensagem);
-  assert.equal(m.falas[0].texto, 'Show! Já anotei aqui. Só me diz uma coisa: Qual clínica?');
+  assert.equal(m.falas[0].texto, `${ANOTADO} Só me diz uma coisa: Qual clínica?`);
+});
+
+test('as confirmações variam: ele lê o que disse antes, e sem o modelo reveza os textos prontos', async (t) => {
+  const lidas: string[][] = [];
+  const m = await montar(t, { analisar: async (_t, _m, _d, ultimas) => (lidas.push(ultimas), { ...FICHA, confirmacao: lidas.length > 2 ? '' : `Anotei o pedido ${lidas.length}.` }) });
+  const tickets = criarTickets(m.deps);
+  for (const ts of ['1.1', '1.2', '1.3', '1.4']) await tickets.abrir({ ...mensagem, ts });
+  assert.deepEqual(lidas[0], []);
+  assert.deepEqual([...lidas[2]].sort(), ['Anotei o pedido 1.', 'Anotei o pedido 2.']);
+  assert.equal(new Set(m.falas.map((f) => f.texto)).size, 4);
 });
 
 test('card concluído: avisa quem pediu uma vez só, e de novo se o trabalho for reaberto', async (t) => {
@@ -102,10 +115,12 @@ test('card concluído: avisa quem pediu uma vez só, e de novo se o trabalho for
   await tickets.retomar();
   await tickets.retomar();
   assert.equal(m.falas.length, 2);
-  assert.match(m.falas[1].texto, /ficou pronto[\s\S]*Agenda da Dra\. Ana não abre/);
+  assert.equal(m.falas[1].texto, 'A agenda voltou a abrir, pode testar. Aviso 1.', 'um parágrafo só, sem travessão');
+  assert.match(m.avisos[0].fatos, /A agenda não abre[\s\S]*O que foi feito: A agenda voltou a abrir no celular/);
+  assert.deepEqual(m.avisos[0].ultimas, [ANOTADO]);
   assert.equal(m.falas[1].thread, mensagem.ts);
   assert.equal(tickets.lista()[0].situacao, 'pronto');
-  assert.match(String(m.hofos.at(-1)?.a.texto), /card 7 do kanban foi concluído/);
+  assert.match(String(m.hofos.at(-1)?.a.texto), /card 7 do kanban foi concluído[\s\S]*> A agenda voltou a abrir/);
 
   // Responderam que faltou algo: entra na tarefa e no card, e espera uma pessoa decidir.
   await tickets.completar(`CTIC:${mensagem.ts}`, { ts: '5.1', nome: 'Eros Vital', texto: 'ainda dá erro no celular', arquivos: [PRINT] });
@@ -119,6 +134,23 @@ test('card concluído: avisa quem pediu uma vez só, e de novo se o trabalho for
   m.kanban.concluido = true;
   await tickets.retomar();
   assert.equal(m.falas.length, 3);
+  assert.match(m.avisos[1].fatos, /agora está valendo/);
+});
+
+test('sem o modelo, o aviso de pronto espera um pouco e sai com um texto simples', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-18T15:00:00Z') });
+  const m = await montar(t, { redigir: async () => { throw new Error('sem assinatura'); } });
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir(mensagem);
+  m.kanban.concluido = true;
+  await tickets.retomar();
+  assert.equal(m.falas.length, 1, 'tenta de novo antes de desistir do modelo');
+  for (let i = 0; i < 2; i++) {
+    t.mock.timers.tick(10 * 60_000);
+    await tickets.retomar();
+  }
+  assert.equal(m.falas.length, 2);
+  assert.match(m.falas[1].texto, /: Agenda da Dra\. Ana não abre\. /);
 });
 
 test('task concluída no HofOS também avisa; a que foi concluída antes não conta', async (t) => {
@@ -135,7 +167,7 @@ test('task concluída no HofOS também avisa; a que foi concluída antes não co
   assert.equal(m.falas.length, 1, 'ainda não é hora de consultar de novo');
   t.mock.timers.tick(5 * 60_000);
   await tickets.retomar();
-  assert.match(m.falas[1].texto, /ficou pronto/);
+  assert.match(m.falas[1].texto, /voltou a abrir/);
   assert.equal(m.hofos.filter((h) => h.f === 'comentar_task').length, 0);
 });
 
@@ -151,7 +183,7 @@ test('Slack fora do ar na hora do aviso: tenta de novo até conseguir', async (t
   m.slack.responder = responder;
   t.mock.timers.tick(60_000);
   await tickets.retomar();
-  assert.deepEqual(m.falas.map((f) => /ficou pronto/.test(f.texto)), [false, true]);
+  assert.deepEqual(m.falas.map((f) => /voltou a abrir/.test(f.texto)), [false, true]);
 });
 
 test('ticket antigo, registrado só no HofOS, ganha o card sem falar de novo no canal', async (t) => {
@@ -217,7 +249,7 @@ test('sem o modelo, o ticket entra na terceira tentativa como a pessoa escreveu'
   }
   assert.equal(m.hofos.at(-1)?.a.titulo, 'A agenda não abre');
   assert.equal(m.hofos.at(-1)?.a.lista, 'Backlog');
-  assert.equal(m.falas[1].texto, ANOTADO);
+  assert.match(m.falas[1].texto, /avis|volto|chamo|retorno/);
 });
 
 test('depois de um reinício, continua do disco sem repetir o que já fez', async (t) => {
@@ -280,7 +312,7 @@ test('canal de tickets: registra uma vez só, responde pergunta, deixa passar co
 });
 
 test('pergunta da equipe vai para a thread uma vez só, e continua marcada depois de um reinício', async (t) => {
-  const m = await montar(t);
+  const m = await montar(t, { redigir: async () => { throw new Error('sem assinatura'); } });
   const tickets = criarTickets(m.deps);
   await tickets.abrir(mensagem);
   m.falas.length = 0;
@@ -289,7 +321,7 @@ test('pergunta da equipe vai para a thread uma vez só, e continua marcada depoi
   await tickets.retomar();
   assert.equal(m.falas.length, 1);
   assert.equal(m.falas[0].thread, mensagem.ts);
-  assert.match(m.falas[0].texto, /\*Quem\* pode representar\?[\s\S]*Enquanto isso: só quem já tem acesso[\s\S]*Responde aqui/, 'pergunta longa não corta o fim');
+  assert.match(m.falas[0].texto, /\*Quem\* pode representar\?[\s\S]*seguimos com: só quem já tem acesso[\s\S]*Responde aqui/, 'pergunta longa não corta o fim');
   await criarTickets(m.deps).iniciar();
   await new Promise((ok) => setTimeout(ok, 30));
   assert.equal(m.falas.length, 1);

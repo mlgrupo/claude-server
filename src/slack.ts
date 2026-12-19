@@ -187,9 +187,20 @@ const escapar = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').re
  * menção (<@…>, <!channel>), então o estagiário nunca notifica ninguém. Os únicos
  * links são os dos códigos de tarefa que existem no mapa.
  */
+/** Ninguém escreve travessão no Slack: no meio da frase vira vírgula; num intervalo (10h–12h), "a". */
+export function semTravessao(s: string): string {
+  return s
+    .replace(/(\d(?:h\d{0,2}|%)?)(?:[—–]| – )(?=\d)/g, '$1 a ')
+    .replace(/^([ \t]*)[—–―][ \t]*/gm, '$1• ')
+    .replace(/([.,;:!?…])[ \t]*[—–―][ \t]*/g, '$1 ')
+    .replace(/[ \t]*[—–―][ \t]*(?=[.,;:!?)]|$)/gm, '')
+    .replace(/[ \t]*[—–―][ \t]*/g, ', ')
+    .replace(/([\p{L}\d)"*]) --? (?=[\p{L}("*])/gu, '$1, ');
+}
+
 export function escreverTexto(texto: string, links: Map<string, string>, codigo: RegExp): string {
   const limpo = texto.trim().length > 3_500 ? `${texto.trim().slice(0, 3_500)}…` : texto.trim();
-  return escapar(limpo)
+  return escapar(semTravessao(limpo))
     .replace(/\*\*(.+?)\*\*/g, '*$1*')
     .replace(/^#{1,6}\s+(.+)$/gm, '*$1*')
     .replace(/^(\s*)[-*]\s+/gm, '$1• ')
