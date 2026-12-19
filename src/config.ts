@@ -95,7 +95,7 @@ export const config = {
   escritorioPorta: num('ESCRITORIO_PORTA', 4748),
   /** Domínio(s) público(s) do escritório, separados por vírgula. */
   escritorioHosts: env('ESCRITORIO_HOSTS'),
-  /** Endereço público do Habblaud (para o escritório mandar de volta ao login). */
+  /** Endereço público do OS-Devs (para o escritório mandar de volta ao login). */
   appUrl: env('APP_URL')?.replace(/\/+$/, '') ?? (env('RAILWAY_PUBLIC_DOMAIN') ? `https://${env('RAILWAY_PUBLIC_DOMAIN')}` : undefined),
 };
 
@@ -135,7 +135,7 @@ export function agentEnv(): Record<string, string | undefined> {
 
 /**
  * Ambiente para rodar coisas de um projeto (os agentes, as travas do push): sem o
- * que é do Habblaud. NODE_ENV=production, por exemplo, quebra os testes de tela.
+ * que é do OS-Devs. NODE_ENV=production, por exemplo, quebra os testes de tela.
  */
 export function ambienteDoProjeto(): Record<string, string | undefined> {
   const out = agentEnv();

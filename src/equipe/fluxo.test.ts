@@ -9,11 +9,11 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 
 // O config lê o ambiente ao ser importado: tudo aponta para uma pasta descartável.
-const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-equipe-test-'));
+const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-equipe-test-'));
 Object.assign(process.env, {
   DATA_DIR: path.join(raiz, 'data'),
   APP_PASSWORD: 'senha-de-teste-123',
-  APP_URL: 'https://habblaud.teste',
+  APP_URL: 'https://os-devs.teste',
   CLAUDE_CODE_OAUTH_TOKEN: 'token-falso',
   EQUIPE_RODADAS: '2',
   EQUIPE_MAX_SIMULTANEOS: '3',
@@ -183,7 +183,7 @@ test('o card passa pelo Orquestrador, devs e Tester e chega para aprovação com
   assert.equal(maximo, 2, 'repositórios diferentes andam juntos; a dependente espera');
   assert.equal(card.estado, 'parado');
   assert.deepEqual(card.entrega?.repos.map((r) => [r.nome, r.commits, r.publicado]), [['crm-api', 1, true], ['crm-web', 2, true]]);
-  const branch = `habblaud/${card.numero}-filtro-por-data`;
+  const branch = `os-devs/${card.numero}-filtro-por-data`;
   assert.match(git(path.join(raiz, 'origem/crm-web'), 'log', '--oneline', branch), /s3: frontend\.txt/);
   assert.equal(git(path.join(raiz, 'origem/crm-web'), 'log', '--oneline', 'main').split('\n').length, 1, 'a main não muda');
 
@@ -538,6 +538,19 @@ test('frontend e backend do mesmo card: andam juntos, sem dividir portas', () =>
   assert.ok(portas.every((p) => p >= 20_000 && p + 19 < 32_768 && p % 20 === 0));
 });
 
+test('card de antes da troca de nome continua na branch em que começou', async () => {
+  const projeto = loja.obterProjeto('crm')!;
+  const card = novoCard('Começou antes');
+  const antiga = `habblaud/${card.numero}-comecou-antes`;
+  const base = path.join(raiz, 'data/workspace/projetos/crm/base/crm-api');
+  git(base, 'branch', antiga, git(base, 'commit-tree', '-p', 'origin/main', '-m', 'trabalho já feito', 'origin/main^{tree}'));
+  const pasta = await repos.prepararPasta(projeto, card);
+  assert.equal(git(path.join(pasta, 'crm-api'), 'rev-parse', '--abbrev-ref', 'HEAD'), antiga);
+  assert.equal(git(path.join(pasta, 'crm-api'), 'log', '-1', '--format=%s'), 'trabalho já feito');
+  assert.equal(git(path.join(pasta, 'crm-web'), 'rev-parse', '--abbrev-ref', 'HEAD'), antiga, 'os repositórios do card andam na mesma branch');
+  loja.apagarCard(card);
+});
+
 test('webhook de entrada cria no Backlog, exige projeto e não duplica', () => {
   assert.equal(webhooks.tokenDoWebhookValido('errado'), false);
   assert.equal(webhooks.tokenDoWebhookValido(webhooks.verIntegracoes().entrada.token), true);
@@ -565,8 +578,10 @@ test('webhook de saída: assinado, em ordem, com o que mudou e print que abre', 
   for (const e of ['card.missao', 'card.subtarefa', 'card.comentario', 'card.veredito', 'card.entrega']) assert.ok(meus.some((r) => r.corpo.evento === e), e);
   const { segredo } = webhooks.verIntegracoes().destinos[0];
   const { cabecalhos, bruto } = meus[0];
-  const esperado = crypto.createHmac('sha256', segredo).update(`${cabecalhos['x-habblaud-momento']}.${bruto}`).digest('hex');
-  assert.equal(cabecalhos['x-habblaud-assinatura'], `sha256=${esperado}`);
+  const esperado = crypto.createHmac('sha256', segredo).update(`${cabecalhos['x-os-devs-momento']}.${bruto}`).digest('hex');
+  assert.equal(cabecalhos['x-os-devs-assinatura'], `sha256=${esperado}`);
+  // Quem já recebia os avisos confere pelos nomes de antes da troca de nome.
+  for (const n of ['evento', 'id', 'momento', 'assinatura']) assert.equal(cabecalhos[`x-habblaud-${n}`], cabecalhos[`x-os-devs-${n}`], n);
   const print = meus.find((r) => r.corpo.mudanca.comentario?.prints?.length)!.corpo.mudanca.comentario.prints[0];
   const u = new URL(print.url);
   const { linkAssinadoValido } = await import('../auth.js');

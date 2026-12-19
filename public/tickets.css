@@ -1,39 +1,37 @@
 /* Tela Tickets: dúvidas do Estagiário e o que entrou no canal. */
-.tk-badge {
-  margin-left: auto; min-width: 1.5em; padding: 0 .45em;
-  border-radius: 999px; background: var(--saffron); color: #1E1503;
-  font-size: .8rem; font-weight: 600; text-align: center;
-}
-.tickets-view { flex: 1; min-height: 0; overflow-y: auto; }
-.tk-dentro { max-width: 860px; margin: 0 auto; padding: 24px 24px 48px; }
-.tk-dentro h3 { margin: 0 0 12px; font-size: 1.1rem; }
-.tk-dentro h3:not(:first-child) { margin-top: 36px; }
+.tickets-view { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tk-dentro { max-width: 860px; margin: 0 auto; padding: 12px 24px 48px; }
+.tk-dentro h3 { margin: 0 0 12px; font-size: 1.3rem; font-weight: 800; letter-spacing: -.02em; }
+.tk-dentro h3:not(:first-child) { margin-top: 40px; }
 .tk-vazio { margin: 0; color: var(--ink-2); max-width: 60ch; }
-.tk-duvida {
-  display: grid; gap: 10px; margin-bottom: 14px; padding: 16px;
-  border: 1px solid var(--saffron); border-radius: var(--radius-md); background: var(--surface);
-}
+.tk-duvida { display: grid; gap: 12px; margin-bottom: 14px; padding: 18px; border-radius: var(--radius-md); background: var(--sunk); }
 .tk-duvida p, .tk-linha p { margin: 0; }
-.tk-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: .88rem; color: var(--ink-2); }
-.tk-meta strong { color: var(--ink); }
+.tk-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: .92rem; color: var(--ink-2); }
+.tk-meta strong { color: var(--ink); font-size: 1rem; }
 .tk-meta a, .tk-anexos a { color: var(--focus); }
 .tk-texto { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 70ch; }
+.tk-duvida .tk-texto { font-size: 1.05rem; }
 .tk-curto { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--ink-2); }
-.tk-motivo { padding: .55rem .8rem; border-radius: var(--radius-sm); background: var(--saffron-wash); color: var(--saffron-ink); }
-.tk-duvida label { font-size: .88rem; font-weight: 600; }
-.tk-duvida textarea {
-  width: 100%; resize: vertical; padding: .6rem .7rem;
-  border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--canvas);
-}
+.tk-motivo { padding: .65rem .95rem; border-radius: var(--radius-sm); background: var(--saffron-wash); color: var(--saffron-ink); }
+.tk-duvida label { margin-bottom: -6px; font-size: .94rem; font-weight: 600; }
+.tk-duvida textarea { width: 100%; resize: vertical; padding: .65rem .8rem; border: 1.5px solid var(--rule); border-radius: var(--radius-sm); background: var(--surface); field-sizing: content; min-height: 84px; }
 .tk-acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.tk-acoes :is(.btn-line, .btn-ghost) { background: var(--surface); }
 .tk-anexos { display: flex; flex-wrap: wrap; gap: 8px; }
 .tk-anexos img { display: block; max-height: 140px; max-width: 100%; border: 1px solid var(--rule); border-radius: var(--radius-sm); }
 .tk-erro { color: var(--crimson); }
 .tk-lista { list-style: none; margin: 0; padding: 0; }
-.tk-linha { display: grid; gap: 6px; justify-items: start; padding: 14px 0; border-top: 1px solid var(--rule); }
+.tk-linha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; padding: 16px 0; border-top: 1px solid var(--rule); }
 .tk-titulo { font-weight: 600; }
-.tk-nota { font-size: .88rem; color: var(--ink-2); }
-.tk-situacao { padding: .05rem .5rem; border-radius: var(--radius-sm); background: var(--sunk); color: var(--ink); font-weight: 600; }
+.tk-nota { font-size: .92rem; color: var(--ink-2); }
+.tk-situacao { padding: .05rem .55rem; border-radius: 6px; background: var(--sunk); color: var(--ink); font-weight: 600; }
 .tk-registrado, .tk-pronto { color: var(--teal); }
 .tk-desistiu { background: var(--crimson-wash); color: var(--crimson); }
-@media (max-width: 800px) { .tk-dentro { padding: 16px 16px 40px; } }
+
+/* Celular (a mesma condição do style.css) */
+@media (max-width: 820px), (max-height: 480px) and (max-width: 1000px) {
+  .tk-dentro { padding: 18px 16px 32px; }
+  .tk-duvida { margin-inline: -6px; padding: 16px 14px; }
+  .tk-acoes .btn-primary { flex: 1 1 100%; min-height: 48px; }
+  .tk-acoes :is(.btn-line, .btn-ghost) { flex: 1 1 auto; padding-inline: .6rem; }
+}

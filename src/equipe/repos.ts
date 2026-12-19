@@ -28,7 +28,19 @@ export const pastaDoCard = (p: Pick<Projeto, 'id'>, card: Pick<Card, 'numero'>) 
   path.join(pastaDoProjeto(p), `${p.id}-${card.numero}`);
 
 export function branchDoCard(card: Pick<Card, 'numero' | 'titulo'>): string {
-  return `habblaud/${card.numero}-${slug(card.titulo, 40) || 'card'}`;
+  return `os-devs/${card.numero}-${slug(card.titulo, 40) || 'card'}`;
+}
+
+const temBranch = (base: string, branch: string) =>
+  git(base, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).then(() => true, () => false);
+
+/** A branch do card. Quem começou antes da troca de nome do sistema continua na dele (habblaud/…), com o trabalho que já fez. */
+async function branchEmUso(projeto: Projeto, card: Card): Promise<string> {
+  if (card.entrega?.branch) return card.entrega.branch;
+  const nova = branchDoCard(card);
+  const antiga = nova.replace(/^os-devs\//, 'habblaud/');
+  for (const repo of projeto.repos) if (await temBranch(pastaBase(projeto, repo), antiga)) return antiga;
+  return nova;
 }
 
 /** Comandos no mesmo clone base disputam travas do git: um por vez em cada projeto. */
@@ -145,14 +157,13 @@ export function prepararPasta(projeto: Projeto, card: Card): Promise<string> {
   const destino = pastaDoCard(projeto, card);
   return emFila(projeto.id, async () => {
     await fs.mkdir(destino, { recursive: true });
-    const branch = card.entrega?.branch ?? branchDoCard(card);
+    const branch = await branchEmUso(projeto, card);
     for (const repo of projeto.repos) {
       const arvore = path.join(destino, repo.nome);
       if (existsSync(path.join(arvore, '.git'))) continue;
       const base = pastaBase(projeto, repo);
       await git(base, 'worktree', 'prune');
-      const existe = await git(base, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).then(() => true, () => false);
-      if (existe) await git(base, 'worktree', 'add', arvore, branch);
+      if (await temBranch(base, branch)) await git(base, 'worktree', 'add', arvore, branch);
       else await git(base, 'worktree', 'add', '--no-track', '-b', branch, arvore, `origin/${await branchPadrao(base, repo)}`);
     }
     return destino;
@@ -298,7 +309,7 @@ async function instalarDependencias(arvore: string, signal: AbortSignal): Promis
 async function abrirPr(arvore: string, alvo: string, branch: string, titulo: string, corpo: string): Promise<string> {
   const aberto = await rodar('gh', ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'url', '--jq', '.[0].url // ""'], arvore);
   if (aberto) return aberto;
-  const arquivo = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-pr-')), 'corpo.md');
+  const arquivo = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-pr-')), 'corpo.md');
   try {
     await fs.writeFile(arquivo, corpo);
     const saida = await rodar('gh', ['pr', 'create', '--base', alvo, '--head', branch, '--title', titulo.slice(0, 200), '--body-file', arquivo], arvore);

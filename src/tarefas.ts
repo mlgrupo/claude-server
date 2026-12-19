@@ -61,7 +61,7 @@ const CONTA_DE_SERVICO = 'admin@reconecta.com.br';
 
 /** Uma conexão por lote de consultas: abre, usa e fecha. */
 export async function comHofOS<T>(url: string, token: string, usar: (chamar: ChamarHofOS) => Promise<T>): Promise<T> {
-  const cliente = new Client({ name: 'habblaud-estagiario', version: '1.0.0' });
+  const cliente = new Client({ name: 'os-devs-estagiario', version: '1.0.0' });
   const transporte = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });

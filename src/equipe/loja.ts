@@ -1,6 +1,6 @@
 // =============================================================================
 // Onde a equipe guarda tudo: projetos, cards, prints, segredos de teste e o log
-// de cada execução. Arquivos JSON no volume, como o resto do Habblaud:
+// de cada execução. Arquivos JSON no volume, como o resto do OS-Devs:
 //
 //   /data/app/equipe/estado.json         próximo número de card
 //   /data/app/equipe/projetos/<id>.json

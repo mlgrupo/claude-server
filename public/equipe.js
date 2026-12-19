@@ -12,11 +12,11 @@ const equipe = (() => {
   ];
   const VAZIA = {
     backlog: 'Crie um card ou receba por webhook.',
-    orquestrador: 'Arraste um card para cá e a equipe começa.',
+    orquestrador: 'Mova um card para cá e a equipe começa.',
     desenvolvimento: 'Os devs pegam daqui a missão pronta.',
     testes: 'O Tester confere tudo antes da entrega.',
     aprovacao: 'O que foi aprovado nos testes espera você aqui.',
-    concluido: 'Arraste para cá o que você aprovou: o código entra na main.',
+    concluido: 'O que você aprova vem para cá, e o código entra na main.',
   };
   const PRIORIDADES = [['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta'], ['urgente', 'Urgente']];
   const AMBIENTE = {
@@ -209,6 +209,7 @@ const equipe = (() => {
     $('#team-view').replaceChildren(
       h('section', { id: 'team-strip', class: 'team-strip', 'aria-label': 'O que cada agente está fazendo' }),
       h('div', { id: 'team-alert', class: 'team-alert', hidden: true }),
+      h('nav', { id: 'etapas', class: 'etapas', 'aria-label': 'Etapas' }, COLUNAS.map(([id, nome]) => h('button', { type: 'button', 'data-etapa': id, onclick: () => irParaEtapa(id) }, nome, h('span', {})))),
       h('div', { id: 'kanban', class: 'kanban' }, COLUNAS.map(([id, nome]) => {
         const lista = h('div', { class: 'col-list', 'data-coluna': id });
         const col = h('section', { class: `col col-${id}`, 'aria-label': nome }, h('header', { class: 'col-head' }, h('h3', {}, nome), h('span', { class: 'col-count' })), lista);
@@ -227,6 +228,64 @@ const equipe = (() => {
         return col;
       })),
     );
+  }
+
+  // ---- No celular, uma etapa por tela: as abas mostram onde a pessoa está e levam até as outras ----
+  let etapaVista = null;
+  const colunaDe = (id) => $(`#kanban .col-${id}`);
+  function irParaEtapa(id, suave = true) {
+    const quadro = $('#kanban');
+    quadro.scrollTo({ left: colunaDe(id).offsetLeft - quadro.offsetLeft, behavior: suave && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+    marcarEtapa(id);
+  }
+  function marcarEtapa(id) {
+    etapaVista = id;
+    const abas = $('#etapas');
+    for (const b of abas.children) b.setAttribute('aria-current', String(b.dataset.etapa === id));
+    const aba = abas.querySelector(`[data-etapa="${id}"]`);
+    abas.scrollTo({ left: aba.offsetLeft - abas.offsetLeft - (abas.clientWidth - aba.offsetWidth) / 2, behavior: 'smooth' });
+  }
+  /** Conta os cards nas abas e, na primeira vez, abre a etapa que espera a pessoa (ou a primeira com cards). */
+  function pintarEtapas() {
+    const visiveis = dados.cards.filter((c) => !filtro || c.projetoId === filtro);
+    for (const b of $('#etapas').children) {
+      const daqui = visiveis.filter((c) => c.coluna === b.dataset.etapa);
+      b.lastElementChild.textContent = daqui.length || '';
+      b.classList.toggle('chama', daqui.some((c) => c.perguntas.length || c.estado === 'erro' || (c.coluna === 'aprovacao' && c.estado !== 'rodando')));
+    }
+    const quadro = $('#kanban');
+    if (quadro.dataset.pronto || !telaPequena.matches) return;
+    quadro.dataset.pronto = 'sim';
+    const primeira = etapaVista ?? (visiveis.some((c) => c.coluna === 'aprovacao') ? 'aprovacao' : visiveis.find((c) => c.coluna !== 'concluido')?.coluna ?? 'backlog');
+    irParaEtapa(primeira, false);
+    let espera = 0;
+    quadro.addEventListener('scroll', () => {
+      clearTimeout(espera);
+      espera = setTimeout(() => {
+        const id = COLUNAS[Math.round(quadro.scrollLeft / quadro.clientWidth)]?.[0];
+        if (id && id !== etapaVista && telaPequena.matches) marcarEtapa(id);
+      }, 80);
+    }, { passive: true });
+  }
+
+  /** Arrastar não serve para o dedo: no celular, o botão Mover abre as etapas. */
+  function folhaDeEtapas(c) {
+    const AJUDA = { backlog: 'Guarda para depois', orquestrador: 'A equipe começa a trabalhar', desenvolvimento: 'Direto para os devs', testes: 'O Tester confere', aprovacao: 'Espera você conferir', concluido: c.coluna === 'aprovacao' ? 'Abre o card para você conferir e aprovar' : 'Encerra o card' };
+    const dlg = h('dialog', { class: 'folha', 'aria-label': `Mover o card #${c.numero}`, onclose: () => dlg.remove(), onclick: (e) => e.target === dlg && dlg.close() },
+      h('header', { class: 'folha-head' }, h('h2', {}, `Mover o card #${c.numero}`), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fechar', onclick: () => dlg.close() }, icone('M5 5l10 10M15 5L5 15'))),
+      h('p', { class: 'folha-sub' }, c.titulo),
+      h('div', { class: 'destinos' }, COLUNAS.map(([id, nome]) => h('button', { type: 'button', disabled: id === c.coluna, onclick: acao(async () => {
+        if (id === 'concluido' && c.coluna === 'aprovacao') {
+          dlg.close();
+          location.hash = `#/tarefas/${c.numero}`;
+          return;
+        }
+        await enviar(`/cards/${c.id}/mover`, { coluna: id });
+        dlg.close();
+        avisar(`Card #${c.numero} em ${nome}.`, false);
+      }) }, h('b', {}, nome), h('small', {}, id === c.coluna ? 'Está aqui agora' : AJUDA[id])))));
+    document.body.append(dlg);
+    dlg.showModal();
   }
 
   async function soltar(coluna, lista) {
@@ -257,6 +316,8 @@ const equipe = (() => {
     }
   }
 
+  const textoDoUso = () => (dados?.uso?.utilizacao != null ? `Claude: ${Math.round(dados.uso.utilizacao * 100)}% ${dados.uso.tipo === 'seven_day' ? 'da semana' : 'da janela de 5 h'}` : '');
+
   function pintarEquipe() {
     const faixa = $('#team-strip');
     if (!faixa || !dados) return;
@@ -266,16 +327,15 @@ const equipe = (() => {
       return h('div', { class: `squad squad-${p.id}${ocupados.length ? ' busy' : ''}` },
         h('div', { class: 'squad-head', title: p.descricao },
           h('h3', {}, p.nome),
-          h('span', { class: 'room-seats', 'aria-label': `${ocupados.length} de ${gente.length} trabalhando` }, gente.map((m) => h('span', { class: m.trabalho ? 'seat on' : 'seat', title: m.nome })))),
+          h('span', { class: 'gente', role: 'img', 'aria-label': `${ocupados.length} de ${gente.length} trabalhando` }, gente.map((m) => bonecos.um(p.id, m.nome, Boolean(m.trabalho))))),
         ocupados.length
           ? h('ul', { class: 'squad-now' }, ocupados.map((m) => h('li', {}, h('a', { href: `#/tarefas/${m.trabalho.numero}`, title: m.trabalho.titulo },
               h('b', {}, `${m.nome} #${m.trabalho.numero}`), ' ', h('span', {}, descreverAtividade(m.trabalho.atividade))))))
           : h('p', { class: 'squad-idle' }, gente.length === 1 ? 'Livre' : 'Todos livres'));
     }));
     const uso = $('#uso-claude');
-    if (uso && dados.uso?.utilizacao != null) {
-      const janela = dados.uso.tipo === 'seven_day' ? 'da semana' : 'da janela de 5 h';
-      uso.textContent = `Claude: ${Math.round(dados.uso.utilizacao * 100)}% ${janela}`;
+    if (uso && textoDoUso()) {
+      uso.textContent = textoDoUso();
       uso.title = 'Uso da assinatura Claude que atende o chat e a equipe';
       uso.classList.toggle('high', dados.uso.utilizacao >= 0.9);
     }
@@ -334,8 +394,10 @@ const equipe = (() => {
       c.subtarefas.length > 0 && c.coluna !== 'concluido' && h('div', { class: 'steps', title: `${feitas} de ${c.subtarefas.length} subtarefas prontas`, role: 'img', 'aria-label': `${feitas} de ${c.subtarefas.length} subtarefas prontas` },
         c.subtarefas.map((s) => h('span', { class: `step step-${s.papel} ${s.status}` }))),
       c.ultimoPrint && ['testes', 'aprovacao'].includes(c.coluna) && h('img', { class: 'card-shot', src: urlDoPrint(c.id, c.ultimoPrint), alt: '', loading: 'lazy', draggable: false }),
-      (c.comentarios > 0 || c.prints > 0) && h('p', { class: 'card-foot' }, [c.comentarios && `${c.comentarios} ${c.comentarios === 1 ? 'atualização' : 'atualizações'}`, c.prints && `${c.prints} ${c.prints === 1 ? 'print' : 'prints'}`].filter(Boolean).join(', ')));
-    no.addEventListener('click', (e) => !e.target.closest('a') && (location.hash = `#/tarefas/${c.numero}`));
+      h('div', { class: 'card-fim' },
+        h('p', { class: 'card-foot' }, [c.comentarios && `${c.comentarios} ${c.comentarios === 1 ? 'atualização' : 'atualizações'}`, c.prints && `${c.prints} ${c.prints === 1 ? 'print' : 'prints'}`].filter(Boolean).join(', ')),
+        c.tipo === 'tarefa' && !(c.coluna === 'aprovacao' && c.estado === 'rodando') && botao('Mover', () => folhaDeEtapas(c), 'btn-line card-mover', { 'aria-label': `Mover o card #${c.numero}` })));
+    no.addEventListener('click', (e) => !e.target.closest('a, button') && (location.hash = `#/tarefas/${c.numero}`));
     no.addEventListener('dragstart', (e) => {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', `#${c.numero}`);
@@ -353,6 +415,7 @@ const equipe = (() => {
 
   function pintarQuadro() {
     if (!dados) return;
+    pintarEtapas();
     for (const lista of document.querySelectorAll('#kanban .col-list')) {
       const id = lista.dataset.coluna;
       const cards = dados.cards.filter((c) => c.coluna === id && (!filtro || c.projetoId === filtro));
@@ -399,7 +462,7 @@ const equipe = (() => {
     return { imagens, previas, limpar: () => {
       imagens.length = 0;
       pintar();
-    }, botao: h('span', {}, entrada, botao('Anexar imagem', () => entrada.click())) };
+    }, botao: h('span', { class: 'anexar' }, entrada, botao([icone('M14.5 9.5l-5 5a3 3 0 0 1-4.3-4.3l6-6a2 2 0 0 1 2.9 2.9l-5.8 5.8a1 1 0 0 1-1.5-1.4L11.5 7'), h('span', {}, 'Anexar imagem')], () => entrada.click(), 'btn-line', { 'aria-label': 'Anexar imagem' })) };
   }
 
   // ---------------------------------------------------------------- Novo card / editar
@@ -430,7 +493,7 @@ const equipe = (() => {
           else await enviar('/cards', { ...corpo, imagens: imgs.imagens });
           dlg.close();
           if (card) recarregarCard();
-          else avisar('Card criado no Backlog. Arraste para o Orquestrador quando quiser começar.', false);
+          else avisar('Card criado no Backlog. Mova para o Orquestrador quando quiser começar.', false);
         } catch (err) {
           avisar(err.message);
           salvar.disabled = false;
@@ -478,6 +541,9 @@ const equipe = (() => {
     }
   }
 
+  /** Quem rola no detalhe: no computador, só o miolo; no celular, o card inteiro. */
+  const rolagemDoCard = () => (telaPequena.matches ? $('#drawer') : $('#drawer-body'));
+
   function montarCard() {
     $('#drawer')?.remove();
     const texto = h('textarea', { id: 'drawer-text', rows: '2', 'aria-label': 'Comentário' });
@@ -490,7 +556,7 @@ const equipe = (() => {
       aberto.card = card;
       aberto.aba = 'conversa';
       pintarCard();
-      const corpo = $('#drawer-body');
+      const corpo = rolagemDoCard();
       corpo.scrollTop = corpo.scrollHeight;
     });
     texto.addEventListener('keydown', (e) => {
@@ -545,7 +611,7 @@ const equipe = (() => {
           await api(`/equipe/cards/${card.id}`, { method: 'DELETE' });
           fecharCard();
         }), 'btn-ghost'),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fechar', onclick: () => fecharCard() }, icone('M5 5l10 10M15 5L5 15'))),
+        h('button', { type: 'button', class: 'icon-btn drawer-x', 'aria-label': 'Fechar', onclick: () => fecharCard() }, icone('M5 5l10 10M15 5L5 15'), icone('M12 4l-6 6 6 6'))),
       h('h2', {}, card.titulo),
       h('div', { class: 'row' },
         card.tipo === 'tarefa' && h('label', { class: 'move' }, 'Etapa', sel),
@@ -574,6 +640,7 @@ const equipe = (() => {
       card.coluna === 'concluido' && faltaPublicar.length > 0 && h('div', { class: 'banner bad' }, h('strong', {}, `Este trabalho não entrou na ${destino}`), h('p', {}, `Falta publicar ${faltaPublicar.map((r) => r.nome).join(' e ')}.`)));
     $('#drawer-text').placeholder = perguntas.length ? 'Escreva a resposta…' : 'Comente ou oriente a equipe. Cole prints aqui.';
     $('#drawer-send').textContent = perguntas.length ? 'Responder' : 'Comentar';
+    if (telaPequena.matches && !perguntas.length) $('#drawer-text').placeholder = 'Comente…';
 
     const prints = card.comentarios.flatMap((c) => (c.prints ?? []).map((p) => ({ ...p, autor: c.autor, em: c.em })));
     const abas = [['conversa', 'Conversa'], ['missao', 'Missão'], ['prints', `Prints${prints.length ? ` (${prints.length})` : ''}`], ['aovivo', 'Trabalho dos agentes']];
@@ -582,20 +649,22 @@ const equipe = (() => {
       aberto.execucao = null;
       aberto.eventos = null;
       pintarCard();
-      $('#drawer-body').scrollTop = 0;
+      rolagemDoCard().scrollTop = telaPequena.matches ? Math.min($('#drawer').scrollTop, $('#drawer-head').offsetHeight) : 0;
     } }, nome)));
 
     const corpo = $('#drawer-body');
-    const noFim = corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 80;
+    const rola = rolagemDoCard();
+    const noFim = rola.scrollHeight - rola.scrollTop - rola.clientHeight < 80;
     if (aberto.aba === 'conversa') {
       corpo.replaceChildren(
         card.descricao ? md(card.descricao, 'md card-desc') : h('p', { class: 'muted' }, 'Sem descrição.'),
         h('ol', { class: 'talk' }, card.comentarios.map((c) => h('li', { class: `say say-${c.tipo}${c.papel ? ` by-${c.papel}` : ''}` },
+          (c.papel || c.autor === 'Você') && bonecos.um(c.papel ?? 'voce', c.autor),
           h('p', { class: 'say-who' }, h('b', {}, c.autor), ' ', AUTOR_DO_TIPO[c.tipo] ?? '', ' ', h('time', { datetime: c.em, title: new Date(c.em).toLocaleString('pt-BR') }, fmtWhen(c.em))),
           c.texto && md(c.texto),
           c.seguiuCom && h('p', { class: 'goes-on' }, h('b', {}, 'Enquanto a resposta não chegava: '), c.seguiuCom),
           c.prints?.length > 0 && galeria(card, c.prints.map((p) => ({ ...p, autor: c.autor, em: c.em })), prints)))));
-      if (noFim && corpo.scrollTop > 0) corpo.scrollTop = corpo.scrollHeight;
+      if (noFim && rola.scrollTop > 0) rola.scrollTop = rola.scrollHeight;
     } else if (aberto.aba === 'missao') corpo.replaceChildren(...missao(card));
     else if (aberto.aba === 'prints') corpo.replaceChildren(prints.length ? galeria(card, prints, prints, true) : h('p', { class: 'muted' }, 'Os prints aparecem aqui quando os devs e o Tester anexarem.'));
     else pintarExecucoes(card);
@@ -652,6 +721,16 @@ const equipe = (() => {
       if (e.key === 'ArrowLeft') ir(i - 1);
     } }, img, h('footer', { class: 'row' }, legenda, h('span', { class: 'grow' }), lista.length > 1 && botao('Anterior', () => ir(i - 1)), lista.length > 1 && botao('Próximo', () => ir(i + 1)), botao('Fechar', () => dlg.close())));
     ir(i);
+    // Passar com o dedo troca o print; com zoom, o dedo só anda pela imagem.
+    let inicio = null;
+    img.addEventListener('touchstart', (e) => (inicio = e.touches.length === 1 && (window.visualViewport?.scale ?? 1) < 1.05 ? e.touches[0] : null), { passive: true });
+    img.addEventListener('touchend', (e) => {
+      const fim = e.changedTouches[0];
+      if (!inicio || lista.length < 2) return;
+      const dx = fim.clientX - inicio.clientX;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(fim.clientY - inicio.clientY)) ir(i + (dx < 0 ? 1 : -1));
+      inicio = null;
+    });
     document.body.append(dlg);
     dlg.showModal();
   }
@@ -687,7 +766,7 @@ const equipe = (() => {
       if (aberto?.execucao !== execucao) return;
       aberto.eventos = eventos;
       $('#run-log')?.replaceChildren(...(eventos.length ? eventos.map(linhaDoEvento) : [h('li', { class: 'muted' }, 'Sem passos registrados ainda.')]));
-      const corpo = $('#drawer-body');
+      const corpo = rolagemDoCard();
       if (card.execucoes.find((e) => e.id === execucao)?.status === 'rodando') corpo.scrollTop = corpo.scrollHeight;
     } catch (err) {
       avisar(err.message);
@@ -697,7 +776,7 @@ const equipe = (() => {
   function acrescentarEvento(e) {
     const log = $('#run-log');
     if (!log) return;
-    const corpo = $('#drawer-body');
+    const corpo = rolagemDoCard();
     const noFim = corpo.scrollHeight - corpo.scrollTop - corpo.clientHeight < 120;
     log.querySelector('.muted')?.remove();
     log.append(linhaDoEvento(e));
@@ -904,7 +983,7 @@ const equipe = (() => {
     $('#team-view').replaceChildren(h('div', { class: 'page narrow hooks' },
       h('section', {},
         h('h2', {}, 'Criar card de fora'),
-        h('p', {}, 'Outro sistema manda um POST e o card nasce no Backlog. A equipe só começa quando alguém arrasta para o Orquestrador.'),
+        h('p', {}, 'Outro sistema manda um POST e o card nasce no Backlog. A equipe só começa quando alguém move o card para o Orquestrador.'),
         h('div', { class: 'copy-row' }, h('input', { readonly: true, value: url, 'aria-label': 'Endereço', onfocus: (e) => e.target.select() }), copiar(url)),
         h('div', { class: 'copy-row' }, token, botao('Mostrar', (e) => {
           token.type = token.type === 'password' ? 'text' : 'password';
@@ -914,7 +993,7 @@ const equipe = (() => {
         h('pre', {}, exemplo)),
       h('section', {},
         h('h2', {}, 'Avisar cada atualização'),
-        h('p', {}, 'A cada mudança em um card (movido, comentário, print, pergunta, veredito, entrega), o Habblaud manda um POST com o que mudou e como o card ficou.'),
+        h('p', {}, 'A cada mudança em um card (movido, comentário, print, pergunta, veredito, entrega), o OS-Devs manda um POST com o que mudou e como o card ficou.'),
         h('form', { class: 'hook-form', onsubmit: async (e) => {
           e.preventDefault();
           try {
@@ -937,7 +1016,7 @@ const equipe = (() => {
               e.currentTarget.textContent = escondido ? 'Esconder' : 'Mostrar';
             }, 'link-btn')));
         }),
-        h('details', {}, h('summary', {}, 'Como conferir a assinatura'), h('p', {}, 'O cabeçalho X-Habblaud-Assinatura traz sha256= seguido do HMAC-SHA256 de X-Habblaud-Momento, um ponto e o corpo recebido, com o segredo do destino. Se o destino responder com erro, o Habblaud tenta mais 5 vezes em cerca de 2h40, na ordem.'))),
+        h('details', {}, h('summary', {}, 'Como conferir a assinatura'), h('p', {}, 'O cabeçalho X-OS-Devs-Assinatura traz sha256= seguido do HMAC-SHA256 de X-OS-Devs-Momento, um ponto e o corpo recebido, com o segredo do destino. Se o destino responder com erro, o OS-Devs tenta mais 5 vezes em cerca de 2h40, na ordem.'))),
       h('section', {},
         h('h2', {}, 'Últimos envios'),
         d.ultimos.length
@@ -949,5 +1028,5 @@ const equipe = (() => {
     if (e.key === 'Escape' && aberto && !document.querySelector('dialog[open]')) fecharCard();
   });
 
-  return { ligar, desligar, rota };
+  return { ligar, desligar, rota, uso: textoDoUso };
 })();

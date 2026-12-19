@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 
 // O config lê o ambiente ao ser importado: tudo aponta para uma pasta descartável.
 const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'quadro-test-'));
-Object.assign(process.env, { DATA_DIR: raiz, APP_PASSWORD: 'senha-de-teste-123', APP_URL: 'https://habblaud.teste' });
+Object.assign(process.env, { DATA_DIR: raiz, APP_PASSWORD: 'senha-de-teste-123', APP_URL: 'https://os-devs.teste' });
 const loja = await import('./equipe/loja.js');
 const { quadroDoServidor } = await import('./quadro.js');
 
@@ -26,7 +26,7 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
     imagens: [{ nome: 'tela.png', conteudo: PNG }, { nome: 'falsa.png', conteudo: Buffer.from('não é imagem') }],
   };
   const { numero, url } = await quadro.enviar(ticket);
-  assert.equal(url, `https://habblaud.teste/#/tarefas/${numero}`);
+  assert.equal(url, `https://os-devs.teste/#/tarefas/${numero}`);
   assert.equal((await quadro.enviar(ticket)).numero, numero);
   assert.equal(loja.listarCards().length, 1);
   const card = loja.obterCard(String(numero));

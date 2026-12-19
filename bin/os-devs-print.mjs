@@ -6,8 +6,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-const AJUDA = `habblaud-print <url> <arquivo.png> [opções]
-habblaud-print --texto <arquivo.txt|-> <arquivo.png> [--titulo "npm test"]
+const AJUDA = `os-devs-print <url> <arquivo.png> [opções]
+os-devs-print --texto <arquivo.txt|-> <arquivo.png> [--titulo "npm test"]
 
   --largura <px>      largura da janela (padrão 1440; celular: 390)
   --altura <px>       altura da janela (padrão 900; celular: 844)

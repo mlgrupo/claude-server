@@ -35,7 +35,7 @@ function pedido(): PedidoDeAgente {
 
 test('roteamento HofOS recusa pedido sem assinatura Codex', async () => {
   const anterior = process.env.CODEX_HOME;
-  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-agentes-test-'));
+  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-agentes-test-'));
   try {
     process.env.CODEX_HOME = pasta;
     await assert.rejects(executarAgente(pedido()), (err: unknown) => {
@@ -121,7 +121,7 @@ test('pedido HofOS é recusado enquanto uma troca de conta Codex está reservada
 
 test('painel informa quando falta assinatura Codex', async () => {
   const anterior = process.env.CODEX_HOME;
-  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-painel-sem-codex-'));
+  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-painel-sem-codex-'));
   try {
     process.env.CODEX_HOME = pasta;
     assert.equal(painelDosAgentes().credencial, 'sem_assinatura_codex');
@@ -134,7 +134,7 @@ test('painel informa quando falta assinatura Codex', async () => {
 
 test('painel informa assinatura Codex ativa', async () => {
   const anterior = process.env.CODEX_HOME;
-  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-painel-codex-'));
+  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-painel-codex-'));
   try {
     process.env.CODEX_HOME = pasta;
     await fs.writeFile(

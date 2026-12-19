@@ -22,9 +22,9 @@ const WS_PATH = '/api/terminal';
 const MAX_SESSIONS = 5;
 /** Comandos que um terminal novo pode já abrir rodando (?cmd=...). Só estes, nunca texto livre. */
 const COMANDOS_INICIAIS: Record<string, string> = {
-  'entrar-claude': 'habblaud-conta entrar claude',
-  'entrar-codex': 'habblaud-conta entrar codex',
-  'entrar-gemini': 'habblaud-conta entrar gemini',
+  'entrar-claude': 'os-devs-conta entrar claude',
+  'entrar-codex': 'os-devs-conta entrar codex',
+  'entrar-gemini': 'os-devs-conta entrar gemini',
 };
 const SCROLLBACK_CHARS = 400_000;
 const HIGH_WATER = 2 * 1024 * 1024; // pausa o shell se o navegador não acompanha a saída

@@ -1,7 +1,7 @@
 {
   "name": "claude-server",
   "version": "1.0.0",
-  "description": "Habblaud — servidor autônomo do Claude (Agent SDK) com memória persistente que aprende a cada tarefa",
+  "description": "OS-Devs — servidor autônomo do Claude (Agent SDK) com memória persistente que aprende a cada tarefa",
   "private": true,
   "type": "module",
   "main": "dist/server.js",

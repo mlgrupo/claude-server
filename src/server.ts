@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   await initStore();
   await initBrain();
   await iniciarContas();
-  if (!claudeLogado()) console.warn('[contas] Nenhuma conta do Claude em uso: entre por Contas, no menu do Habblaud.');
+  if (!claudeLogado()) console.warn('[contas] Nenhuma conta do Claude em uso: entre por Contas, no menu do OS-Devs.');
   if (!codexAssinaturaAtiva()) console.warn('[agentes] Nenhuma assinatura Codex em uso: os agentes recusam pedidos (503).');
 
   await fs.mkdir(config.agentesDir, { recursive: true });
@@ -373,7 +373,7 @@ async function main(): Promise<void> {
 
   app.use('/api', api);
 
-  // Escritório: com o login do Habblaud, entra no domínio do escritório sem pedir senha de novo.
+  // Escritório: com o login do OS-Devs, entra no domínio do escritório sem pedir senha de novo.
   app.get('/escritorio', (req, res) => {
     if (!isAuthenticated(req)) return res.redirect(302, '/#/escritorio');
     const host = hostDoEscritorio();
@@ -381,7 +381,7 @@ async function main(): Promise<void> {
       return res
         .status(503)
         .type('text/plain; charset=utf-8')
-        .send('Escritório desligado: falta o domínio (ESCRITORIO_HOSTS) ou o Habblaud não está na imagem.');
+        .send('Escritório desligado: falta o domínio (ESCRITORIO_HOSTS) ou o programa dele não está na imagem.');
     }
     const esquema = config.secureCookies ? 'https' : 'http';
     res.set('Cache-Control', 'no-store');
@@ -403,7 +403,7 @@ async function main(): Promise<void> {
   });
 
   const server = app.listen(config.port, () => {
-    console.log(`Habblaud ouvindo na porta ${config.port} — modelo ${config.model}, dados em ${config.dataDir}`);
+    console.log(`OS-Devs ouvindo na porta ${config.port} — modelo ${config.model}, dados em ${config.dataDir}`);
   });
   server.requestTimeout = 0; // /api/ask e SSE podem durar muito
   server.headersTimeout = 65_000;

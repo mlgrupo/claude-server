@@ -1,9 +1,9 @@
-// habblaud-conta: entra com outra conta do Claude, do Codex ou do Gemini no
+// os-devs-conta: entra com outra conta do Claude, do Codex ou do Gemini no
 // terminal web, pelo login da própria ferramenta, numa pasta à parte (a conta
 // em uso não muda). No fim, a conta fica guardada em Contas.
 //
-//   habblaud-conta entrar claude|codex|gemini
-//   habblaud-conta listar
+//   os-devs-conta entrar claude|codex|gemini
+//   os-devs-conta listar
 
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -185,7 +185,7 @@ async function entrar(p: Provedor): Promise<number> {
       console.log(verde(`\nPronto: ${quem} está em uso no ${NOMES[p]}.`));
     } else {
       console.log(verde(`\nPronto: ${quem} foi guardada.`));
-      console.log('Para usar, abra Contas no menu do Habblaud e toque em "Usar esta".');
+      console.log('Para usar, abra Contas no menu do OS-Devs e toque em "Usar esta".');
     }
     return 0;
   } finally {
@@ -235,8 +235,8 @@ async function main(): Promise<number> {
   const [comando, alvo] = process.argv.slice(2);
   if (comando === 'entrar' && ehProvedor(alvo)) return entrar(alvo);
   if (comando === 'listar') return listar();
-  console.log('Uso: habblaud-conta entrar claude|codex|gemini');
-  console.log('     habblaud-conta listar');
+  console.log('Uso: os-devs-conta entrar claude|codex|gemini');
+  console.log('     os-devs-conta listar');
   return comando ? 1 : 0;
 }
 

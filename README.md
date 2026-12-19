@@ -1,4 +1,4 @@
-# Habblaud — servidor autônomo do Claude
+# OS-Devs — servidor autônomo do Claude
 
 Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview)) num container no Railway, acessível por chat web e por API em **https://claude-server-production-bf2fccdc.up.railway.app** (domínio próprio a definir).
 
@@ -41,8 +41,18 @@ O container roda como usuário `node` (o Claude Code recusa o modo bypass como r
 1. No Railway, crie um serviço a partir deste repositório (o `railway.json` já aponta para o `Dockerfile`).
 2. **Adicione um volume** montado em `/data` (sem ele, tudo some a cada deploy).
 3. **Variáveis** (veja `.env.example`): `APP_PASSWORD`, `API_TOKEN`. Opcional: `GH_TOKEN` para o agente do chat usar o GitHub.
-4. **Entre com as contas:** abra o Habblaud, vá em **Contas** e entre no Claude para o chat e no Codex com uma conta ChatGPT para os pedidos do HofOS. Uma `OPENAI_API_KEY` no Codex não vale como assinatura. (Com `CLAUDE_CODE_OAUTH_TOKEN` definido, o chat usa sempre esse token e a troca de conta do Claude não tem efeito.)
-5. **Domínio próprio (opcional):** em *Settings → Networking → Custom Domain*, adicione o domínio (ex.: `app.habblaud.com`) e crie na Cloudflare o CNAME indicado pelo Railway. Atenção: `habblaud.com` (raiz) hoje serve a landing page do Habblaud.
+4. **Entre com as contas:** abra o OS-Devs, vá em **Contas** e entre no Claude para o chat e no Codex com uma conta ChatGPT para os pedidos do HofOS. Uma `OPENAI_API_KEY` no Codex não vale como assinatura. (Com `CLAUDE_CODE_OAUTH_TOKEN` definido, o chat usa sempre esse token e a troca de conta do Claude não tem efeito.)
+5. **Domínio próprio (opcional):** em *Settings → Networking → Custom Domain*, adicione o domínio (ex.: `devs.suaempresa.com`) e crie na Cloudflare o CNAME indicado pelo Railway.
+
+## No celular
+
+O mesmo endereço funciona no celular, com um layout próprio:
+
+- **Barra de baixo:** Conversa, Tarefas, Tickets, Projetos e *Mais* (Escritório, Terminal, Contas, Cérebro, Webhooks e Sair). Os números mostram o que espera você.
+- **Tarefas:** uma etapa por tela. Toque nas abas ou deslize para trocar, e use **Mover** no card em vez de arrastar.
+- **Como aplicativo:** no iPhone, abra no Safari, toque em *Compartilhar* e em *Adicionar à Tela de Início*. No Android, *Mais → Instalar* (ou o menu do Chrome).
+
+O layout de celular vale até 820 px de largura. A condição se repete em `public/style.css`, `public/equipe.css`, `public/tickets.css` e `public/app.js` (`telaPequena`): mude nos quatro juntos. Os bonecos e a cena do escritório são desenhados em `public/bonecos.js`.
 
 ## Equipe de desenvolvimento
 
@@ -69,7 +79,7 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 - **Responder:** nos comentários do card (ou na thread do ticket), quando quiser. A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
 - **Ajustes:** em *Sua aprovação*, comente o que mudar e arraste de volta para o Orquestrador.
 - **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
-- **Isolamento:** cada card tem a própria pasta (git worktree), branch (`habblaud/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
+- **Isolamento:** cada card tem a própria pasta (git worktree), branch (`os-devs/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
 - **Tudo ao mesmo tempo:** vários cards andam juntos, e dentro do card o frontend começa junto com o backend, com o contrato da rota escrito nas duas subtarefas (o Tester confere a ligação de verdade). No mesmo repositório do mesmo card, uma subtarefa por vez. Cada missão nova sabe o que os outros cards estão mexendo.
 - **Entrega:** aprovado nos testes, o servidor publica a branch e abre um pull request por repositório no GitHub, para quem quiser ver o código antes. Precisa de acesso de escrita: `gh auth login` e `gh auth setup-git` no Terminal, ou `GH_TOKEN`.
 - **Aprovar publica:** quando você aprova (botão ou arrastar para *Concluído*), o código entra na `main` de cada repositório, por cima do que já está lá, e só então o card vai para *Concluído*. Se a `main` sobe sozinha para produção, a mudança vai para o ar. O push é feito pelo servidor e passa pelas travas do repositório (hook de pre-push), nunca com `--no-verify`. Com mais de um repositório, o primeiro só entra depois que as travas dos outros passarem.
@@ -78,7 +88,7 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 - **Cérebro:** cada projeto tem `brain/projetos/<id>/` com `mapa.md`, `ambiente.md`, `decisoes.md` e `entregas.md`, versionados. Toda tarefa nova lê isso antes de começar, e o chat também enxerga. Você registra decisões na tela do projeto.
 - **Ao vivo:** o topo do quadro mostra o que cada agente faz agora, a aba *Trabalho dos agentes* do card mostra passo a passo, e no Escritório cada card vira uma sala.
 
-**Ambiente de teste.** A imagem traz Chromium (Playwright para Python e o comando `habblaud-print`), PostgreSQL e Redis. As variáveis cadastradas no projeto chegam aos agentes como variáveis de ambiente, ficam em arquivo `600`, não voltam pela API e são mascaradas em comentários, logs e webhooks. Cadastre só credenciais **de teste**: os agentes executam sem pedir aprovação.
+**Ambiente de teste.** A imagem traz Chromium (Playwright para Python e o comando `os-devs-print`), PostgreSQL e Redis. As variáveis cadastradas no projeto chegam aos agentes como variáveis de ambiente, ficam em arquivo `600`, não voltam pela API e são mascaradas em comentários, logs e webhooks. Cadastre só credenciais **de teste**: os agentes executam sem pedir aprovação.
 
 **Ajustes** (variáveis): `EQUIPE='{"frontend":{"vagas":6,"modelo":"claude-sonnet-5-5","esforco":"medium"}}'`, `EQUIPE_MAX_SIMULTANEOS` (8 agentes trabalhando ao mesmo tempo, no total), `EQUIPE_LIMITE_MIN` (90 por etapa), `EQUIPE_RODADAS` (3). A equipe usa a conta Claude ativa em **Contas**, a mesma do chat.
 
@@ -105,7 +115,7 @@ Obrigatórios: `projeto` (nome, id ou link de um repositório) e `titulo`. Proje
 ```
 Eventos: `card.criado`, `card.editado`, `card.movido`, `card.estado`, `card.comentario` (com `prints[].url`, link assinado que vale 7 dias e abre sem login), `card.missao`, `card.subtarefa`, `card.veredito`, `card.entrega`, `card.apagado`, `projeto.ambiente` e `teste`.
 
-Cabeçalhos: `X-Habblaud-Evento`, `X-Habblaud-Id` (igual em todas as tentativas: use para não processar duas vezes), `X-Habblaud-Momento` e `X-Habblaud-Assinatura` = `sha256=` + HMAC-SHA256 de `<momento>.<corpo>` com o segredo do destino. Resposta fora de 2xx: até 6 tentativas em cerca de 2h40, na ordem.
+Cabeçalhos: `X-OS-Devs-Evento`, `X-OS-Devs-Id` (igual em todas as tentativas: use para não processar duas vezes), `X-OS-Devs-Momento` e `X-OS-Devs-Assinatura` = `sha256=` + HMAC-SHA256 de `<momento>.<corpo>` com o segredo do destino. Os mesmos valores vão também nos nomes de antes (`X-Habblaud-…`), para quem já recebia. Resposta fora de 2xx: até 6 tentativas em cerca de 2h40, na ordem.
 
 ## Terminal
 
@@ -123,12 +133,12 @@ Só o que fica em `/data` persiste entre deploys (veja a tabela acima).
 
 A tela **Contas** mostra os logins do Claude Code, do Codex e do Gemini CLI guardados no servidor e qual está em uso em cada um. O chat usa a conta Claude ativa; todos os pedidos do HofOS usam a assinatura ChatGPT/Codex ativa.
 
-- **Entrar com outra conta:** abre um terminal rodando `habblaud-conta entrar claude|codex|gemini`, que faz o login pelo fluxo da própria ferramenta numa pasta à parte. A conta em uso não muda; a nova fica guardada. Claude: abra o link e cole o código. Codex: código do dispositivo da conta do ChatGPT, ou uma chave da API da OpenAI. Gemini: chave da API do [AI Studio](https://aistudio.google.com/app/apikey), conferida com o Google antes de guardar (o Google encerrou o login gratuito com conta Google no Gemini CLI: "no longer supported for Gemini Code Assist for individuals"); a conta Google continua como opção para quem tem o Gemini Code Assist pago.
+- **Entrar com outra conta:** abre um terminal rodando `os-devs-conta entrar claude|codex|gemini`, que faz o login pelo fluxo da própria ferramenta numa pasta à parte. A conta em uso não muda; a nova fica guardada. Claude: abra o link e cole o código. Codex: código do dispositivo da conta do ChatGPT, ou uma chave da API da OpenAI. Gemini: chave da API do [AI Studio](https://aistudio.google.com/app/apikey), conferida com o Google antes de guardar (o Google encerrou o login gratuito com conta Google no Gemini CLI: "no longer supported for Gemini Code Assist for individuals"); a conta Google continua como opção para quem tem o Gemini Code Assist pago.
 - **Chave do Gemini:** fica em `~/.gemini/habblaud-api-key` (600), e o comando `gemini` (o `bin/gemini` deste repositório) a passa como `GEMINI_API_KEY`. O cofre do próprio Gemini não serve no container: ele criptografa com o nome da máquina, que muda a cada deploy.
 - **Usar esta:** guarda a conta em uso (os tokens dela renovam com o uso) e põe a escolhida no lugar: `~/.claude/.credentials.json` e o `oauthAccount` do `~/.claude.json`, `~/.codex/auth.json`, `~/.gemini/habblaud-api-key` ou `~/.gemini/oauth_creds.json`. Sessões, configurações e skills continuam as mesmas. A troca do Claude é recusada enquanto houver tarefa do chat; a do Codex, enquanto houver pedido do HofOS. Terminais já abertos precisam ser reiniciados para pegar outra conta.
 - **Remover:** apaga o login guardado (a conta em uso não pode ser removida).
 - A conta em uso entra na lista sozinha; a cada 10 minutos a cópia guardada acompanha os tokens renovados.
-- `habblaud-conta listar` mostra as contas no terminal. API: `GET /api/contas`, `POST /api/contas/:ferramenta/:id/usar`, `DELETE /api/contas/:ferramenta/:id`.
+- `os-devs-conta listar` mostra as contas no terminal. API: `GET /api/contas`, `POST /api/contas/:ferramenta/:id/usar`, `DELETE /api/contas/:ferramenta/:id`.
 
 ## API
 
@@ -237,9 +247,9 @@ O que escreverem na thread e importar para a tarefa vira comentário na task e n
 
 O [Habblaud](https://github.com/marmottajr/habblaud) (MIT, fixado na v1.0.3 no `Dockerfile`) roda dentro do container e lê as sessões persistentes do Claude Code e do Codex. Os pedidos do HofOS são efêmeros e aparecem no painel **Agentes**, não como sessões no escritório. Cada agente da equipe aparece na sala do card, com o nome e a subtarefa. O balão mostra o que ele perguntou ou comentou (`escritorio/perguntas.patch`, aplicado no build), e as perguntas sem resposta ficam num aviso no topo (`public/escritorio-perguntas.js`, posto na página pelo portão). Os medidores de 5 h e da semana mostram o uso da conta Claude do chat e da equipe.
 
-- **Como abrir:** item **Escritório** no menu, ou `/escritorio` no endereço do Habblaud. Com o login do Habblaud feito, ele emite um passe de uso único (60 s) e abre o domínio do escritório já logado — sem segunda senha.
+- **Como abrir:** item **Escritório** no menu, ou `/escritorio` no endereço do OS-Devs. Com o login do OS-Devs feito, ele emite um passe de uso único (60 s) e abre o domínio do escritório já logado — sem segunda senha.
 - O Habblaud escuta só em `127.0.0.1:4747`. A porta `4748` (`ESCRITORIO_PORTA`) é um portão do próprio servidor: confere o cookie do escritório em toda requisição e repassa ao Habblaud (inclusive o tempo real, SSE). Sem login, a página volta para `/escritorio` (`APP_URL`) e a API responde 401.
-- No Railway, um domínio próprio aponta para a porta 4748; ponha esse domínio em `ESCRITORIO_HOSTS` e o endereço do Habblaud em `APP_URL`. O HTTPS fica com o Railway.
+- No Railway, um domínio próprio aponta para a porta 4748; ponha esse domínio em `ESCRITORIO_HOSTS` e o endereço do OS-Devs em `APP_URL`. O HTTPS fica com o Railway.
 - Só leitura: o portão manda ao Habblaud um Host interno que não é local, então terminal, mensagens, aprovações e "novo agente" ficam desligados de qualquer jeito; o Habblaud World e a checagem de versão também (nada sai do container).
 - Roda com o mesmo usuário do agente (as transcrições do Claude Code são privadas, 600), então enxerga os mesmos arquivos. `ESCRITORIO=off` desliga.
 
@@ -258,7 +268,7 @@ Este servidor executa qualquer comando sem aprovação e fica exposto na interne
 
 - Use senha e token longos e aleatórios; troque se vazarem (trocar `APP_PASSWORD` derruba todas as sessões web).
 - `APP_PASSWORD`, `API_TOKEN`, `SESSION_SECRET`, `CLIENT_TOKENS` e a variável legada `AGENTES_ANTHROPIC_API_KEY` não são repassadas ao chat, terminal nem executor Codex. A chave legada não é mais usada. As demais variáveis (`GH_TOKEN`…) continuam visíveis para o agente principal do chat e para o terminal, mas não para o executor Codex do HofOS.
-- Os logins guardados em `/data/contas` dão acesso às contas de quem entrou: quem tem a senha do Habblaud consegue usá-las pelo terminal. Remova a conta de quem sair da equipe.
+- Os logins guardados em `/data/contas` dão acesso às contas de quem entrou: quem tem a senha do OS-Devs consegue usá-las pelo terminal. Remova a conta de quem sair da equipe.
 - Conteúdo da web que o agente lê pode tentar manipulá-lo (prompt injection). Dê ao `GH_TOKEN` e a outras credenciais só as permissões necessárias.
 - A equipe de desenvolvimento roda o código dos projetos cadastrados com o mesmo poder do agente do chat. Cadastre só repositórios em que você confia. O token do webhook de entrada só cria card no Backlog.
 - O login tem limite de 10 tentativas a cada 15 minutos por IP.

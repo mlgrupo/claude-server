@@ -150,7 +150,7 @@ export function apagarDestino(id: string): void {
 
 export async function testarDestino(id: string): Promise<{ ok: boolean; detalhe: string }> {
   const d = obterDestino(id);
-  const corpo = { id: crypto.randomUUID(), evento: 'teste', em: new Date().toISOString(), mensagem: 'Teste do webhook do Habblaud.' };
+  const corpo = { id: crypto.randomUUID(), evento: 'teste', em: new Date().toISOString(), mensagem: 'Teste do webhook do OS-Devs.' };
   const r = await postar(d, corpo.id, corpo.evento, JSON.stringify(corpo));
   registrar({ id: corpo.id, destinoId: d.id, evento: 'teste', em: corpo.em, ...r });
   return r;
@@ -300,6 +300,13 @@ function registrar(r: Registro): void {
   salvar();
 }
 
+const cabecalhos = (prefixo: string, evento: string, id: string, momento: string, assinatura: string) => ({
+  [`${prefixo}-Evento`]: evento,
+  [`${prefixo}-Id`]: id,
+  [`${prefixo}-Momento`]: momento,
+  [`${prefixo}-Assinatura`]: `sha256=${assinatura}`,
+});
+
 async function postar(d: Destino, id: string, evento: string, corpo: string): Promise<{ ok: boolean; detalhe: string }> {
   const momento = String(Math.floor(Date.now() / 1000));
   const assinatura = crypto.createHmac('sha256', d.segredo).update(`${momento}.${corpo}`).digest('hex');
@@ -310,11 +317,10 @@ async function postar(d: Destino, id: string, evento: string, corpo: string): Pr
       signal: AbortSignal.timeout(LIMITE_MS),
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Habblaud-Webhook/1',
-        'X-Habblaud-Evento': evento,
-        'X-Habblaud-Id': id,
-        'X-Habblaud-Momento': momento,
-        'X-Habblaud-Assinatura': `sha256=${assinatura}`,
+        'User-Agent': 'OS-Devs-Webhook/1',
+        ...cabecalhos('X-OS-Devs', evento, id, momento, assinatura),
+        // O nome de antes: quem já recebe os avisos confere a assinatura por estes.
+        ...cabecalhos('X-Habblaud', evento, id, momento, assinatura),
       },
       body: corpo,
     });

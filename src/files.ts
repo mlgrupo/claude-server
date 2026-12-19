@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Request, Response } from 'express';
 import { config } from './config.js';
 
-/** Tipos que o navegador pode abrir direto sem risco de executar script na origem do Habblaud. */
+/** Tipos que o navegador pode abrir direto sem risco de executar script na origem do OS-Devs. */
 const INLINE_EXT = new Set([
   '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico',
   '.txt', '.log', '.md', '.csv', '.json',

@@ -136,7 +136,7 @@ export function logout(_req: Request, res: Response): void {
   res.json({ ok: true });
 }
 
-// ---- Escritório: o login do Habblaud vale lá, sem pedir senha de novo ----
+// ---- Escritório: o login do OS-Devs vale lá, sem pedir senha de novo ----
 // /escritorio (já logado) emite um passe de uso único e curto; o domínio do
 // escritório troca o passe por um cookie próprio dele (cookie não atravessa domínio).
 

@@ -564,7 +564,7 @@ function corpoDoPr(card: Card, resumoDoTeste: string): string {
     resumoDoTeste,
     '',
     ...(abertas.length ? ['## Perguntas ainda sem resposta', ...abertas.map((p) => `${p.texto}\n\n**A equipe seguiu com:** ${p.seguiuCom ?? 'a opção mais segura'}`), ''] : []),
-    `Card #${card.numero} do Habblaud${config.appUrl ? `: ${config.appUrl}/#/tarefas/${card.numero}` : ''}`,
+    `Card #${card.numero} do OS-Devs${config.appUrl ? `: ${config.appUrl}/#/tarefas/${card.numero}` : ''}`,
   ].join('\n');
 }
 
@@ -844,7 +844,7 @@ export async function iniciarEquipe(): Promise<void> {
   await iniciarLoja();
   await iniciarWebhooks();
   if (executar === executarAgenteDaEquipe && !printDisponivel()) {
-    console.warn('[equipe] habblaud-print não está no PATH: o Tester não vai conseguir tirar prints.');
+    console.warn('[equipe] os-devs-print não está no PATH: o Tester não vai conseguir tirar prints.');
   }
   retomarInterrompidos();
   soltarQuemEsperava();

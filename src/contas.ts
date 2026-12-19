@@ -12,7 +12,7 @@
 // no lugar. Sessões, configurações e skills ficam como estão.
 //
 // O login de uma conta nova roda no terminal web, pelo fluxo da própria
-// ferramenta, numa pasta à parte (`habblaud-conta entrar <ferramenta>`).
+// ferramenta, numa pasta à parte (`os-devs-conta entrar <ferramenta>`).
 //
 // Os agentes do HofOS usam exclusivamente a assinatura Codex selecionada aqui.
 // Uma autenticação do Codex somente por OPENAI_API_KEY não vale como assinatura.
@@ -117,7 +117,7 @@ export function origemViva(p: Provedor): Origem {
   return { pasta: path.join(process.env.GEMINI_CLI_HOME || home, '.gemini') };
 }
 
-/** Origem de um login feito numa pasta à parte (`habblaud-conta entrar`). */
+/** Origem de um login feito numa pasta à parte (`os-devs-conta entrar`). */
 export function origemDoLogin(p: Provedor, pasta: string): Origem {
   if (p === 'claude') return { pasta, configGlobal: path.join(pasta, '.claude.json') };
   if (p === 'gemini') return { pasta: path.join(pasta, '.gemini') };
@@ -268,7 +268,7 @@ function idDe(p: Provedor, ident: Identidade): string {
 // ---------------------------------------------------------------------------
 
 async function gravarAtomico(arquivo: string, conteudo: string | Buffer): Promise<void> {
-  const tmp = `${arquivo}.habblaud-${crypto.randomBytes(4).toString('hex')}`;
+  const tmp = `${arquivo}.os-devs-${crypto.randomBytes(4).toString('hex')}`;
   await fs.writeFile(tmp, conteudo, { mode: 0o600 });
   await fs.rename(tmp, arquivo);
 }

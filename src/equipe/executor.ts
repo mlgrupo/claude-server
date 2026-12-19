@@ -38,7 +38,7 @@ export interface FimDaExecucao {
 }
 
 /**
- * Faixa de 20 portas, fora das do Habblaud. Cada subtarefa tem a sua (e a sua pasta
+ * Faixa de 20 portas, fora das do OS-Devs. Cada subtarefa tem a sua (e a sua pasta
  * temporária): frontend e backend do mesmo card sobem o sistema ao mesmo tempo.
  */
 export function portaDaEtapa(numero: number, chave: string): number {
@@ -48,7 +48,7 @@ export function portaDaEtapa(numero: number, chave: string): number {
 
 /**
  * Ambiente do agente: o do servidor, sem os segredos dele, sem o que faria o
- * projeto testado se confundir com o Habblaud (PORT, NODE_ENV…) e sem a chave do
+ * projeto testado se confundir com o OS-Devs (PORT, NODE_ENV…) e sem a chave do
  * GitHub (quem publica é o servidor, depois do Tester), mais as variáveis de teste.
  */
 export function ambienteDoAgente(ctx: Contexto, tmp: string): Record<string, string | undefined> {
@@ -71,7 +71,7 @@ export function ambienteDoAgente(ctx: Contexto, tmp: string): Record<string, str
 const etapaDe = (ctx: Contexto) => `${ctx.card.id}:${ctx.chave}`;
 const MAX_COBRANCAS = 2;
 
-const pastaTemporaria = (cardId: string) => path.join(os.tmpdir(), 'habblaud-equipe', cardId);
+const pastaTemporaria = (cardId: string) => path.join(os.tmpdir(), 'os-devs-equipe', cardId);
 
 /** Prints de trabalho, banco de teste e afins do card. */
 export async function limparTemporarios(cardId: string): Promise<void> {
@@ -239,7 +239,7 @@ async function encerrarProcessosDaEtapa(etapa: string): Promise<void> {
 /** O helper de print está instalado? (aviso na subida; sem ele o Tester não prova nada) */
 export function printDisponivel(): boolean {
   try {
-    execFileSync('habblaud-print', ['--help'], { stdio: 'ignore', timeout: 10_000 });
+    execFileSync('os-devs-print', ['--help'], { stdio: 'ignore', timeout: 10_000 });
     return true;
   } catch {
     return false;

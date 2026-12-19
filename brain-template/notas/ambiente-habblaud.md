@@ -1,5 +1,5 @@
 ---
-titulo: Ambiente do servidor Habblaud
+titulo: Ambiente do servidor OS-Devs
 tags: [ambiente, infraestrutura]
 atualizado: 2026-11-12
 ---

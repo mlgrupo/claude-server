@@ -21,6 +21,10 @@ const BRAIN_ICON =
   '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.2"/><circle cx="3.5" cy="5" r="1.6"/><circle cx="16.5" cy="5" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="15.5" r="1.6"/><path d="M5 6l3 2.4M15 6l-3 2.4M5.3 15l2.6-2.6M14.8 14.6l-2.6-2.3"/></svg>';
 const TRASH_ICON = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg>';
 
+const coarse = window.matchMedia('(pointer: coarse)').matches;
+// A mesma condição do layout de celular no CSS (style.css, equipe.css e tickets.css).
+const telaPequena = window.matchMedia('(max-width: 820px), (max-height: 480px) and (max-width: 1000px)');
+
 // ---------------------------------------------------------------- API
 async function api(path, opts = {}) {
   const res = await fetch(`/api${path}`, {
@@ -328,6 +332,7 @@ async function openConversation(id) {
   closeStream();
   state.currentId = id;
   renderConvList();
+  marcarAba();
   setBusy(false, '');
   if (!id) return resetThread();
   const known = state.conversations.find((c) => c.id === id);
@@ -411,6 +416,7 @@ function splitFrontmatter(text) {
 
 async function openBrainFile(path, btn) {
   for (const b of document.querySelectorAll('.brain-files button')) b.classList.toggle('active', b === btn);
+  $('#brain').classList.add('lendo'); // no celular, a nota toma o lugar da lista
   const view = $('#brain-view');
   try {
     const { content } = await api(`/brain/file?path=${encodeURIComponent(path)}`);
@@ -428,6 +434,7 @@ async function openBrainFile(path, btn) {
 
 async function openBrain() {
   const dlg = $('#brain');
+  dlg.classList.remove('lendo');
   dlg.showModal();
   try {
     const data = await api('/brain');
@@ -453,7 +460,7 @@ async function openBrain() {
       hist.append(li);
     }
     const index = [...files.querySelectorAll('button')].find((b) => b.textContent === 'INDEX.md');
-    if (index) openBrainFile('INDEX.md', index);
+    if (index && !telaPequena.matches) openBrainFile('INDEX.md', index);
   } catch (err) {
     $('#brain-view').textContent = err.message;
   }
@@ -665,8 +672,20 @@ function showTermEnded(message) {
   setTermStatus('Encerrado');
 }
 
+/** Acende a aba da tela aberta. "Conversa" volta para a conversa em que a pessoa estava. */
+function marcarAba() {
+  const tela = { chat: 'chat', tickets: 'tickets' }[state.view] ?? location.hash.match(/^#\/(tarefas|projetos)/)?.[1] ?? 'mais';
+  for (const a of document.querySelectorAll('#tabbar [data-tela]')) {
+    if (a.dataset.tela === tela) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  $('#tabbar [data-tela="chat"]').href = state.currentId ? `#/c/${state.currentId}` : '#/';
+}
+
 function setView(view) {
   state.view = view;
+  $('#app').dataset.tela = view;
+  marcarAba();
   const isTerm = view === 'terminal';
   const isAgents = view === 'agentes';
   const isAccounts = view === 'contas';
@@ -1001,6 +1020,7 @@ function showLogin() {
   equipe.desligar();
   telaDeTickets.desligar();
   $('#app').hidden = true;
+  for (const d of document.querySelectorAll('dialog[open]')) d.close();
   $('#login').hidden = false;
   $('#password').focus();
 }
@@ -1012,7 +1032,8 @@ async function showApp() {
   telaDeTickets.ligar();
   await refreshList();
   route();
-  if (state.view === 'chat') $('#input').focus();
+  // No celular, focar sozinho abriria o teclado por cima da tela.
+  if (state.view === 'chat' && !coarse) $('#input').focus();
 }
 
 async function boot() {
@@ -1051,17 +1072,16 @@ $('#login-form').addEventListener('submit', async (ev) => {
   }
 });
 
-$('#logout').addEventListener('click', async () => {
+async function sair() {
   await api('/logout', { method: 'POST', body: '{}' }).catch(() => undefined);
   showLogin();
-});
+}
 
 $('#composer').addEventListener('submit', (ev) => {
   ev.preventDefault();
   send($('#input').value);
 });
 
-const coarse = window.matchMedia('(pointer: coarse)').matches;
 $('#input').addEventListener('keydown', (ev) => {
   if (ev.key !== 'Enter' || ev.isComposing) return;
   if (ev.ctrlKey || ev.metaKey || (!ev.shiftKey && !coarse)) {
@@ -1077,11 +1097,13 @@ $('#stop').addEventListener('click', async () => {
   await api(`/runs/${state.run.id}/stop`, { method: 'POST', body: '{}' }).catch((err) => ($('#status').textContent = err.message));
 });
 
-$('#new-chat').addEventListener('click', () => {
-  location.hash = '';
-  closeNav();
-  $('#input').focus();
-});
+for (const b of [$('#new-chat'), $('#new-chat-top')]) {
+  b.addEventListener('click', () => {
+    location.hash = '';
+    closeNav();
+    $('#input').focus();
+  });
+}
 
 for (const b of document.querySelectorAll('.examples button')) {
   b.addEventListener('click', () => {
@@ -1091,14 +1113,17 @@ for (const b of document.querySelectorAll('.examples button')) {
   });
 }
 
-$('#open-brain').addEventListener('click', () => {
-  closeNav();
-  openBrain();
-});
+const ABRE = { cerebro: openBrain, sair };
+for (const b of document.querySelectorAll('[data-abre]')) {
+  b.addEventListener('click', () => {
+    closeNav();
+    $('#mais').close();
+    ABRE[b.dataset.abre]();
+  });
+}
 $('#close-brain').addEventListener('click', () => $('#brain').close());
-$('#brain').addEventListener('click', (ev) => {
-  if (ev.target === ev.currentTarget) ev.currentTarget.close();
-});
+$('#brain-back').addEventListener('click', () => $('#brain').classList.remove('lendo'));
+for (const d of [$('#brain'), $('#mais')]) d.addEventListener('click', (ev) => ev.target === d && d.close());
 $('#open-term').addEventListener('click', closeNav);
 $('#open-accounts').addEventListener('click', closeNav);
 $('#open-tarefas').addEventListener('click', closeNav);
@@ -1138,5 +1163,72 @@ for (const b of document.querySelectorAll('#term-keys button')) {
 $('#menu').addEventListener('click', openNav);
 $('#scrim').addEventListener('click', closeNav);
 window.addEventListener('hashchange', route);
+
+// ---------------------------------------------------------------- Celular: folha "Mais", selos, instalação e teclado
+const instalado = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let convite = null; // o Android deixa instalar por um botão; no iPhone, só pelo menu Compartilhar
+window.addEventListener('beforeinstallprompt', (ev) => {
+  ev.preventDefault();
+  convite = ev;
+});
+$('#instalar-botao').addEventListener('click', async () => {
+  const c = convite;
+  convite = null;
+  $('#mais').close();
+  await c?.prompt();
+});
+$('#tabbar [data-tela="mais"]').addEventListener('click', () => {
+  const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  $('#instalar').hidden = instalado || !(convite || iphone);
+  $('#instalar-botao').hidden = !convite;
+  $('#instalar-texto').textContent = convite
+    ? 'Deixe o OS-Devs na tela de início e abra como aplicativo.'
+    : 'Para abrir como aplicativo, toque em Compartilhar no Safari e depois em “Adicionar à Tela de Início”.';
+  $('#mais-uso').textContent = equipe.uso() || 'Claude, Codex e Gemini';
+  $('#mais').showModal();
+});
+$('#mais [data-fecha]').addEventListener('click', () => $('#mais').close());
+for (const a of document.querySelectorAll('#mais a')) a.addEventListener('click', () => $('#mais').close());
+// Instalado, o escritório abre a partir daqui: em outra janela ele não teria o login.
+if (instalado) for (const a of document.querySelectorAll('a[href="/escritorio"]')) a.removeAttribute('target');
+
+// Os números do menu lateral aparecem também na barra de baixo.
+for (const nome of ['tarefas', 'tickets']) {
+  const de = $(`#${nome}-badge`);
+  const para = $(`[data-selo="${nome}"]`);
+  const copiar = () => {
+    para.hidden = de.hidden;
+    para.textContent = de.textContent;
+  };
+  new MutationObserver(copiar).observe(de, { attributes: true, childList: true, characterData: true, subtree: true });
+}
+
+// O teclado do iPhone cobre a página sem mudar a altura dela: aqui a tela encolhe junto,
+// e a barra de baixo dá lugar ao campo em que a pessoa está escrevendo.
+const visor = window.visualViewport;
+let larguraVista = 0;
+let alturaCheia = 0;
+function medirTela() {
+  const alto = Math.round(visor.height * visor.scale); // com zoom, o visor encolhe, mas não é teclado
+  if (window.innerWidth !== larguraVista) alturaCheia = 0;
+  larguraVista = window.innerWidth;
+  alturaCheia = Math.max(alturaCheia, alto);
+  const escrevendo = document.activeElement?.matches('input, textarea, select');
+  const teclado = coarse && escrevendo && alturaCheia - alto > 140;
+  const raiz = document.documentElement;
+  const abriu = teclado && !raiz.classList.contains('teclado');
+  raiz.classList.toggle('teclado', teclado);
+  if (teclado) raiz.style.setProperty('--alto', `${alto}px`);
+  else raiz.style.removeProperty('--alto');
+  if (teclado && visor.scale === 1) window.scrollTo(0, 0);
+  if (abriu) document.activeElement?.scrollIntoView({ block: 'nearest' });
+}
+if (visor) {
+  visor.addEventListener('resize', medirTela);
+  medirTela();
+}
+
+$('#login-scene').append(bonecos.cena());
+$('#empty-scene').append(bonecos.cena());
 
 boot();

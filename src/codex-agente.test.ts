@@ -96,7 +96,7 @@ function pedido(esquema?: Record<string, unknown>): PedidoCodex {
 }
 
 test('executor Codex usa processo real controlado e remove arquivos temporários', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-test-'));
   try {
     const resultado = await executarNoCodex(pedido({ type: 'object' }), new AbortController().signal, {
       binario: process.execPath,
@@ -112,7 +112,7 @@ test('executor Codex usa processo real controlado e remove arquivos temporários
 });
 
 test('executor Codex cancela processo e remove arquivos temporários', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-abort-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-abort-test-'));
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 100);
   try {
@@ -132,7 +132,7 @@ test('executor Codex cancela processo e remove arquivos temporários', async () 
 });
 
 test('executor Codex não inicia subprocesso se for cancelado durante a preparação', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-prep-abort-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-prep-abort-test-'));
   const abort = new AbortController();
   try {
     await assert.rejects(
@@ -153,7 +153,7 @@ test('executor Codex não inicia subprocesso se for cancelado durante a prepara�
 });
 
 test('executor Codex trata erro de stdin quando o subprocesso encerra cedo', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-stdin-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-stdin-test-'));
   const grande = pedido();
   grande.prompt = 'x'.repeat(900_000);
   try {
@@ -172,7 +172,7 @@ test('executor Codex trata erro de stdin quando o subprocesso encerra cedo', asy
 });
 
 test('executor Codex classifica falha de autenticação e preserva eventos', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-auth-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-auth-test-'));
   try {
     await assert.rejects(
       executarNoCodex(pedido(), new AbortController().signal, {
@@ -193,7 +193,7 @@ test('executor Codex classifica falha de autenticação e preserva eventos', asy
 });
 
 test('executor Codex aplica o prazo absoluto durante a leitura da resposta', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-read-timeout-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-read-timeout-test-'));
   const limitado = pedido();
   limitado.limiteMs = 1_000;
   try {
@@ -215,7 +215,7 @@ test('executor Codex aplica o prazo absoluto durante a leitura da resposta', asy
 });
 
 test('executor Codex observa cancelamento durante a leitura da resposta', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-read-abort-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-read-abort-test-'));
   const abort = new AbortController();
   let avisarLeitura!: () => void;
   const leituraIniciada = new Promise<void>((resolve) => (avisarLeitura = resolve));
@@ -239,7 +239,7 @@ test('executor Codex observa cancelamento durante a leitura da resposta', async 
 });
 
 test('executor Codex preserva JSONL válido quando a resposta final está ausente', async () => {
-  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-codex-missing-response-test-'));
+  const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-codex-missing-response-test-'));
   try {
     await assert.rejects(
       executarNoCodex(pedido(), new AbortController().signal, {

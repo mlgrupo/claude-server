@@ -94,17 +94,19 @@ COPY package.json ./
 COPY public ./public
 COPY brain-template ./brain-template
 COPY equipe ./equipe
-COPY --chmod=0755 bin/habblaud-print.mjs ./bin/habblaud-print.mjs
-RUN ln -s /app/bin/habblaud-print.mjs /usr/local/bin/habblaud-print
+COPY --chmod=0755 bin/os-devs-print.mjs ./bin/os-devs-print.mjs
+# O nome de antes continua valendo: há roteiros gravados no cérebro que usam habblaud-print.
+RUN ln -s /app/bin/os-devs-print.mjs /usr/local/bin/os-devs-print && ln -s os-devs-print /usr/local/bin/habblaud-print
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
-# habblaud-conta (login de outra conta) e o invólucro do gemini.
-COPY --chmod=0755 bin/gemini bin/habblaud-conta /usr/local/bin/
+# os-devs-conta (login de outra conta) e o invólucro do gemini.
+COPY --chmod=0755 bin/gemini bin/os-devs-conta /usr/local/bin/
+RUN ln -s os-devs-conta /usr/local/bin/habblaud-conta
 # O servidor do Habblaud não tem dependência de runtime: basta o dist/ e o package.json.
 COPY --from=escritorio /src/dist /opt/habblaud/dist
 COPY --from=escritorio /src/package.json /opt/habblaud/package.json
 
-# 3000: o Habblaud (chat, terminal, agentes). 4748: o escritório, com login próprio.
+# 3000: o OS-Devs (chat, terminal, agentes). 4748: o escritório, com login próprio.
 EXPOSE 3000 4748
 ENTRYPOINT ["tini", "--", "docker-entrypoint.sh"]
 CMD ["node", "dist/server.js"]

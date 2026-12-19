@@ -3,7 +3,7 @@
 // do container, lendo as sessões do Claude Code daqui. Cada agente vira uma
 // sala e cada pedido, um personagem trabalhando ao vivo.
 //
-//   navegador ──► /escritorio (login do Habblaud) ──► passe de uso único
+//   navegador ──► /escritorio (login do OS-Devs) ──► passe de uso único
 //            ──► domínio do escritório (porta ESCRITORIO_PORTA, este portão)
 //            ──► confere o cookie do escritório e repassa ──► Habblaud em 127.0.0.1:4747
 //
@@ -184,14 +184,14 @@ function entrar(url: URL, res: http.ServerResponse): void {
 function semLogin(req: http.IncomingMessage, res: http.ServerResponse): void {
   const pagina = (req.headers.accept ?? '').includes('text/html') && (req.method === 'GET' || req.method === 'HEAD');
   if (pagina && config.appUrl) {
-    // Passa pelo login do Habblaud, que manda de volta com um passe.
+    // Passa pelo login do OS-Devs, que manda de volta com um passe.
     res.writeHead(302, { Location: `${config.appUrl}/escritorio`, 'Cache-Control': 'no-store' });
     res.end();
     return;
   }
   const corpo = pagina
-    ? '<!doctype html><meta charset="utf-8"><title>Escritório</title><p style="font:16px system-ui;padding:2rem">Entre no Habblaud e abra o <b>Escritório</b> pelo menu.</p>'
-    : JSON.stringify({ error: 'faça login pelo Habblaud (/escritorio)' });
+    ? '<!doctype html><meta charset="utf-8"><title>Escritório</title><p style="font:16px system-ui;padding:2rem">Entre no OS-Devs e abra o <b>Escritório</b> pelo menu.</p>'
+    : JSON.stringify({ error: 'faça login pelo OS-Devs (/escritorio)' });
   res.writeHead(pagina ? 200 : 401, {
     'Content-Type': pagina ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',

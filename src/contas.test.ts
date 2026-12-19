@@ -7,7 +7,7 @@ import { codexAssinaturaAtiva } from './contas.js';
 
 async function comCodexHome(auth: Record<string, unknown> | undefined, verificar: () => void): Promise<void> {
   const anterior = process.env.CODEX_HOME;
-  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'habblaud-contas-test-'));
+  const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-contas-test-'));
   try {
     process.env.CODEX_HOME = pasta;
     if (auth) await fs.writeFile(path.join(pasta, 'auth.json'), JSON.stringify(auth));

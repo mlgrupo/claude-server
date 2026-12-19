@@ -1,5 +1,5 @@
 // =============================================================================
-// O cérebro de cada projeto, dentro do cérebro do Habblaud (versionado com git):
+// O cérebro de cada projeto, dentro do cérebro do OS-Devs (versionado com git):
 //
 //   brain/projetos/<id>/mapa.md       o que o sistema é e como está organizado
 //   brain/projetos/<id>/ambiente.md   como subir e testar

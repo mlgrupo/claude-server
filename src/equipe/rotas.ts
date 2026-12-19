@@ -221,7 +221,7 @@ export function rotaDoWebhookDeEntrada(): Router {
   const r = Router();
   r.post(['/', '/:token'], rota((req, res) => {
     const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7).trim() : undefined;
-    const noCabecalho = req.headers['x-habblaud-token'];
+    const noCabecalho = req.headers['x-os-devs-token'] ?? req.headers['x-habblaud-token']; // o segundo é o nome de antes
     const enviado = bearer ?? (typeof noCabecalho === 'string' ? noCabecalho : undefined) ?? (req.params.token ? String(req.params.token) : undefined);
     if (!tokenDoWebhookValido(enviado)) return res.status(401).json({ error: 'token do webhook inválido' });
     const { card: c, novo } = receberCard(req.body);
