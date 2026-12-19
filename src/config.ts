@@ -133,6 +133,16 @@ export function agentEnv(): Record<string, string | undefined> {
   return out;
 }
 
+/**
+ * Ambiente para rodar coisas de um projeto (os agentes, as travas do push): sem o
+ * que é do Habblaud. NODE_ENV=production, por exemplo, quebra os testes de tela.
+ */
+export function ambienteDoProjeto(): Record<string, string | undefined> {
+  const out = agentEnv();
+  for (const k of ['PORT', 'NODE_ENV', 'APP_URL', 'DATA_DIR', 'ESCRITORIO_HOSTS']) delete out[k];
+  return out;
+}
+
 export function validateConfig(): string[] {
   const problems: string[] = [];
   if (!config.appPassword) problems.push('APP_PASSWORD não definida — o servidor não sobe sem senha (ele executa comandos sem aprovação).');

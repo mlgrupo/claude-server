@@ -109,6 +109,19 @@ async function caminhoFeliz(p: Pedido): Promise<void> {
   }
 }
 
+/** Os commits da main de um repositório de origem, do mais novo para o mais antigo. */
+const naMain = (repo: string) => git(path.join(raiz, 'origem', repo), 'log', '--format=%s', 'main').split('\n');
+
+/** Um dev de fora da equipe manda um commit para a main. */
+async function outroDevPublica(repo: string, arquivo: string, texto: string): Promise<void> {
+  const pasta = await fs.mkdtemp(path.join(raiz, 'fora-'));
+  git(pasta, 'clone', '-q', path.join(raiz, 'origem', repo), '.');
+  await fs.writeFile(path.join(pasta, arquivo), texto);
+  git(pasta, 'add', '-A');
+  git(pasta, 'commit', '-qm', `de fora: ${arquivo}`);
+  git(pasta, 'push', '-q', 'origin', 'main');
+}
+
 const novoCard = (titulo: string) => loja.criarCard({ titulo, projetoId: 'crm' }, 'painel');
 
 before(async () => {
@@ -175,6 +188,13 @@ test('o card passa pelo Orquestrador, devs e Tester e chega para aprovação com
   assert.equal(git(path.join(raiz, 'origem/crm-web'), 'log', '--oneline', 'main').split('\n').length, 1, 'a main não muda');
 
   fluxo.moverCard(card, 'concluido');
+  assert.deepEqual([card.coluna, card.estado], ['aprovacao', 'rodando'], 'só chega em Concluído depois de publicar');
+  assert.throws(() => fluxo.moverCard(card, 'backlog'), /sendo publicado agora/);
+  await ate(() => card.coluna === 'concluido', 'publicado na main');
+  assert.deepEqual(naMain('crm-api'), ['s1: backend.txt', 'inicial']);
+  assert.deepEqual(naMain('crm-web'), ['s3: frontend.txt', 's2: frontend.txt', 'inicial']);
+  assert.equal(card.entrega?.repos.every((r) => r.principal && r.alvo === 'main'), true);
+  assert.match(card.comentarios.at(-1)!.texto, /Aprovado e publicado[\s\S]*crm-web.*2 commits na `main`/);
   const pasta = repos.pastaDoCard(loja.obterProjeto('crm'), card);
   for (let i = 0; i < 200 && (await fs.stat(pasta).catch(() => null)); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(await fs.stat(pasta).catch(() => null), null, 'a pasta do card sai ao concluir');
@@ -230,6 +250,7 @@ test('pergunta não para o card: sem resposta, ele chega na aprovação com a pe
   assert.deepEqual(resumo.perguntas.map((p) => p.autor), ['Orquestrador 1']);
   assert.match(chamadas.at(-1)!.prompt, /ainda sem resposta.*criação ou de fechamento.*seguiu com: a de criação/);
   fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido', 'publicado');
   assert.equal(loja.perguntasAbertas(card).length, 0, 'concluir aceita o que foi feito');
 });
 
@@ -380,6 +401,114 @@ test('etapa sem entrega vira erro com motivo, e o resto do quadro segue', async 
   fluxo.moverCard(bom, 'orquestrador');
   await ate(() => ruim.estado === 'erro' && bom.coluna === 'aprovacao', 'um falha, outro termina');
   assert.match(ruim.motivo ?? '', /sem entregar/);
+});
+
+test('aprovado depois que a main andou: entra por cima, sem perder o que outro dev publicou', async () => {
+  roteiro = async (p) => {
+    if (!p.ctx.chave.startsWith('s')) return caminhoFeliz(p);
+    commit(p, p.ctx.card.subtarefas.find((s) => s.id === p.ctx.chave)!.repos[0], 'sem-conflito.txt');
+    p.ctx.resultado = { tipo: 'tarefa', resumo: 'pronta' };
+  };
+  const card = novoCard('Main andou');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação');
+  await outroDevPublica('crm-web', 'outro.txt', 'de outro dev');
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido', 'publicado');
+  assert.deepEqual(naMain('crm-web').slice(0, 3), ['s3: sem-conflito.txt', 's2: sem-conflito.txt', 'de fora: outro.txt']);
+});
+
+test('conflito com a main: volta para os devs, e nenhum repositório publica pela metade', async () => {
+  roteiro = async (p) => {
+    const sub = p.ctx.card.subtarefas.find((s) => s.id === p.ctx.chave);
+    if (!sub) return caminhoFeliz(p);
+    const pasta = path.join(p.ctx.pasta, sub.repos[0]);
+    if (sub.titulo.startsWith('Resolver o conflito')) {
+      assert.match(p.prompt, /disputado\.txt[\s\S]*git rebase origin\/main/);
+      git(pasta, 'fetch', '-q', 'origin');
+      assert.throws(() => git(pasta, 'rebase', 'origin/main'));
+      await fs.writeFile(path.join(pasta, 'disputado.txt'), 'os dois\n');
+      git(pasta, 'add', '-A');
+      git(pasta, '-c', 'core.editor=true', 'rebase', '--continue');
+    } else if (sub.titulo !== 'Ligar') commit(p, sub.repos[0], 'disputado.txt');
+    p.ctx.resultado = { tipo: 'tarefa', resumo: 'pronta' };
+  };
+  const card = novoCard('Conflito');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação');
+  const apiAntes = naMain('crm-api');
+  await outroDevPublica('crm-web', 'disputado.txt', 'de outro dev\n');
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna !== 'aprovacao', 'devolvido');
+  assert.deepEqual(naMain('crm-api'), apiAntes, 'o backend não entra sozinho');
+  assert.match(card.comentarios.find((c) => /Ainda não publiquei/.test(c.texto))!.texto, /disputado\.txt/);
+  assert.equal(card.subtarefas.at(-1)!.papel, 'frontend');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação de novo');
+  assert.equal(card.entrega?.repos.find((r) => r.nome === 'crm-web')?.publicado, true, 'a branch reescrita sobe');
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido', 'publicado');
+  assert.equal(git(path.join(raiz, 'origem/crm-web'), 'show', 'main:disputado.txt'), 'os dois');
+});
+
+test('trava do repositório no push: o card volta para os devs com a saída, sem o ambiente do servidor', async () => {
+  const base = path.join(repos.pastaDoProjeto({ id: 'crm' }), 'base', 'crm-web');
+  const ganchos = path.join(raiz, 'ganchos');
+  await fs.mkdir(ganchos, { recursive: true });
+  await fs.writeFile(path.join(ganchos, 'pre-push'), '#!/bin/sh\necho "NODE_ENV=[$NODE_ENV]"\n[ -f changelog.md ] || { echo "falta o changelog" >&2; exit 1; }\n', { mode: 0o755 });
+  git(base, 'config', 'core.hooksPath', ganchos);
+  process.env.NODE_ENV = 'production';
+  try {
+    roteiro = async (p) => {
+      const sub = p.ctx.card.subtarefas.find((s) => s.id === p.ctx.chave);
+      if (!sub?.titulo.startsWith('Passar nas travas')) return caminhoFeliz(p);
+      assert.match(p.prompt, /NODE_ENV=\[\]\nfalta o changelog/);
+      commit(p, 'crm-web', 'changelog.md');
+      p.ctx.resultado = { tipo: 'tarefa', resumo: 'changelog escrito' };
+    };
+    const card = novoCard('Trava');
+    fluxo.moverCard(card, 'orquestrador');
+    await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação depois da correção');
+    assert.equal(card.rodada, 2);
+    assert.equal(card.subtarefas.at(-1)!.titulo, 'Passar nas travas de publicação de crm-web');
+    assert.equal(card.entrega?.repos.every((r) => r.publicado), true);
+    fluxo.moverCard(card, 'concluido');
+    await ate(() => card.coluna === 'concluido', 'publicado');
+    assert.ok(naMain('crm-web').includes('s4: changelog.md'));
+  } finally {
+    delete process.env.NODE_ENV;
+    git(base, 'config', '--unset', 'core.hooksPath');
+  }
+});
+
+test('concluído sem entrar na main: mostra isso e publica depois, mesmo com a pasta já apagada', async () => {
+  roteiro = caminhoFeliz;
+  const card = novoCard('Ficou de fora');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação');
+  // Como os cards fechados antes de existir a publicação.
+  await repos.limparPasta(loja.obterProjeto('crm'), card);
+  card.coluna = 'concluido';
+  const noQuadro = () => fluxo.quadro().cards.find((c) => c.id === card.id)!;
+  assert.deepEqual(noQuadro().aPublicar.map((r) => r.nome), ['crm-api', 'crm-web']);
+  fluxo.publicarAprovado(card);
+  await ate(() => card.coluna === 'concluido', 'publicado');
+  assert.deepEqual(noQuadro().aPublicar, []);
+  assert.equal(naMain('crm-api')[0], 's1: backend.txt');
+  assert.throws(() => fluxo.publicarAprovado(card), /não há nada deste card para publicar/);
+});
+
+test('o servidor caiu no meio da publicação: ela recomeça sozinha', async () => {
+  roteiro = caminhoFeliz;
+  const { id } = novoCard('Caiu no meio');
+  fluxo.moverCard(loja.obterCard(id), 'orquestrador');
+  await ate(() => loja.obterCard(id).coluna === 'aprovacao' && loja.obterCard(id).estado === 'parado', 'aprovação');
+  const antes = naMain('crm-web').length;
+  fluxo.moverCard(loja.obterCard(id), 'concluido');
+  await fluxo.pararEquipe();
+  assert.equal(JSON.parse(await fs.readFile(path.join(raiz, `data/app/equipe/cards/${id}.json`), 'utf8')).estado, 'rodando');
+  await fluxo.iniciarEquipe();
+  await ate(() => loja.obterCard(id).coluna === 'concluido', 'publicado na volta');
+  assert.equal(naMain('crm-web').length, antes + 2);
 });
 
 test('dois cards são planejados ao mesmo tempo, e um sabe do outro', async () => {

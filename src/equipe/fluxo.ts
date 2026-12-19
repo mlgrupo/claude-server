@@ -2,8 +2,11 @@
 // O fluxo do kanban.
 //
 //   Backlog ──(você arrasta)──► Orquestrador ──► Desenvolvimento ──► Testes ──► Sua aprovação ──(você)──► Concluído
-//                                    ▲                  ▲                │
-//                                    │ ajuste pedido    └── reprovado ───┘
+//                                    ▲                  ▲                │              │
+//                                    │ ajuste pedido    └── reprovado ───┘              └─ o código entra na main
+//
+// Aprovou, publicou: o card só chega em Concluído depois que o código entrou na
+// branch principal. Se uma trava do repositório barrar, ele volta para os devs.
 //
 // Pergunta não para o card: a equipe diz com o que vai seguir e continua. A resposta
 // entra na etapa que perguntou; se ela já passou, o Orquestrador confere o que muda.
@@ -40,6 +43,7 @@ import {
 } from './loja.js';
 import { escreverMemoria, registrarEntrega } from './memoria.js';
 import {
+  instrucoesDaRecusa,
   membros,
   papeis,
   pedidoDaMissao,
@@ -51,7 +55,7 @@ import {
   type AnexoDoCard,
   type Membro,
 } from './papeis.js';
-import { apagarPastaDoProjeto, atualizarBases, limparPasta, pastaDoCard, prepararPasta, publicar } from './repos.js';
+import { aPublicar, apagarPastaDoProjeto, atualizarBases, levarParaPrincipal, limparPasta, pastaDoCard, prepararPasta, publicar, RecusaDoRepositorio } from './repos.js';
 import {
   ErroDaEquipe,
   NOME_DA_COLUNA,
@@ -62,6 +66,7 @@ import {
   type Estado,
   type Mudanca,
   type Papel,
+  type PapelDev,
   type Print,
   type Projeto,
   type Subtarefa,
@@ -148,7 +153,9 @@ export function usarExecutor(f: typeof executarAgenteDaEquipe): void {
 }
 
 const doCard = (id: string) => [...andamento.values()].filter((a) => a.cardId === id);
-export const equipeOcupada = () => andamento.size;
+/** Cards aprovados que estão entrando na branch principal agora. */
+const publicacoes = new Map<string, AbortController>();
+export const equipeOcupada = () => andamento.size + publicacoes.size;
 
 function membroLivre(papel: Papel): Membro | undefined {
   const ocupados = new Set([...andamento.values()].map((a) => a.membro.id));
@@ -408,27 +415,18 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     const veredito: Mudanca = { evento: 'card.veredito', dados: { aprovado: r.aprovado, rodada: card.rodada, resumo: r.resumo, criterios: r.criterios, problemas: r.problemas } };
     if (!r.aprovado) {
       const texto = `**Devolvido para os devs**\n\n${r.resumo}\n\n${r.problemas.map((p) => `- **${p.titulo}** (${p.papel}): ${p.descricao}`).join('\n')}`;
-      const limite = card.rodada >= config.equipeRodadas;
-      const rodada = card.rodada + 1;
-      card.subtarefas.push(
-        ...novasSubtarefas(card, rodada, r.problemas.map((p) => ({ papel: p.papel, titulo: p.titulo, instrucoes: p.descricao, repos: p.repos, dependeDe: [] }))),
-      );
-      card.rodada = rodada;
-      comentar(
-        card,
-        { ...quem, tipo: 'veredito', texto },
-        veredito,
-        ...mudarColuna(card, 'desenvolvimento'),
-        ...(limite
-          ? mudarEstado(card, 'erro', `O Tester reprovou ${config.equipeRodadas} vezes. Leia o último veredito: para insistir, use Tentar de novo; para mudar o rumo, comente e arraste para o Orquestrador.`)
-          : mudarEstado(card, 'fila')),
-      );
+      devolver(card, { ...quem, tipo: 'veredito', texto }, r.problemas, `O Tester reprovou ${config.equipeRodadas} vezes. Leia o último veredito`, veredito);
       return;
     }
     comentar(card, { ...quem, tipo: 'veredito', texto: `**Aprovado nos testes**\n\n${r.resumo}` }, veredito);
-    card.entrega = await publicar(projeto, card, corpoDoPr(card, r.resumo));
+    const { entrega, recusas } = await publicar(projeto, card, corpoDoPr(card, r.resumo));
+    card.entrega = entrega;
     // Enquanto publicava, alguém pode ter tirado o card daqui (uma resposta, um arrastar).
     const segue = card.coluna === 'testes';
+    if (segue && recusas.length) {
+      devolverRecusas(card, recusas);
+      return;
+    }
     comentar(
       card,
       { autor: 'Sistema', tipo: 'entrega', texto: textoDaEntrega(card) },
@@ -447,6 +445,106 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     ...mudarEstado(card, 'parado'),
   );
   await limparDisco(projeto, card);
+}
+
+/** O card volta para os devs com correções. No limite de rodadas, para e chama a pessoa. */
+function devolver(
+  card: Card,
+  comentario: Parameters<typeof comentar>[1],
+  problemas: Array<{ papel: PapelDev; titulo: string; descricao: string; repos: string[] }>,
+  motivoDoLimite: string,
+  ...mudancas: Mudanca[]
+): void {
+  const limite = card.rodada >= config.equipeRodadas;
+  card.rodada++;
+  card.subtarefas.push(...novasSubtarefas(card, card.rodada, problemas.map((p) => ({ papel: p.papel, titulo: p.titulo, instrucoes: p.descricao, repos: p.repos, dependeDe: [] }))));
+  comentar(
+    card,
+    comentario,
+    ...mudancas,
+    ...mudarColuna(card, 'desenvolvimento'),
+    ...(limite
+      ? mudarEstado(card, 'erro', `${motivoDoLimite}: para insistir, use Tentar de novo; para mudar o rumo, comente e arraste para o Orquestrador.`)
+      : mudarEstado(card, 'fila')),
+  );
+}
+
+/** Uma trava do repositório barrou o push, ou a branch principal mudou o mesmo trecho: os devs resolvem e o Tester confere. */
+function devolverRecusas(card: Card, recusas: RecusaDoRepositorio[]): void {
+  const problemas = recusas.map((r) => ({
+    papel: [...card.subtarefas].reverse().find((s) => s.repos.includes(r.repo))?.papel ?? ('backend' as const),
+    titulo: r.tipo === 'travas' ? `Passar nas travas de publicação de ${r.repo}` : `Resolver o conflito com a ${r.alvo} em ${r.repo}`,
+    descricao: instrucoesDaRecusa(r, card.entrega?.branch ?? ''),
+    repos: [r.repo],
+  }));
+  const texto = recusas
+    .map((r) =>
+      r.tipo === 'travas'
+        ? `- **${r.repo}**: as travas do próprio repositório recusaram a publicação. A equipe vai corrigir e testar de novo.`
+        : `- **${r.repo}**: outra mudança entrou na ${r.alvo} nos mesmos arquivos (${r.detalhe.split('\n').slice(0, 6).join(', ')}). A equipe vai juntar as duas e testar de novo.`,
+    )
+    .join('\n');
+  devolver(card, { autor: 'Sistema', tipo: 'entrega', texto: `**Ainda não publiquei**\n\n${texto}` }, problemas, `O repositório recusou a publicação depois de ${config.equipeRodadas} rodadas`, {
+    evento: 'card.entrega',
+    dados: { entrega: card.entrega },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Aprovado: o código entra na branch principal
+// ---------------------------------------------------------------------------
+
+/** Só vai para a branch principal o que o Tester aprovou. */
+const testado = (card: Card) => Boolean(card.criterios?.length) && card.criterios!.every((c) => c.ok) && card.subtarefas.every((s) => s.status === 'feita');
+
+/** Serve também para um card já concluído que não chegou a entrar na branch principal. */
+export function publicarAprovado(card: Card): void {
+  if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'este card já está sendo publicado');
+  if (!aPublicar(card).length) throw new ErroDaEquipe(409, 'não há nada deste card para publicar');
+  if (!['aprovacao', 'concluido'].includes(card.coluna) || !testado(card)) throw new ErroDaEquipe(409, 'só dá para publicar o que o Tester aprovou');
+  const projeto = obterProjeto(card.projetoId);
+  const controle = new AbortController();
+  publicacoes.set(card.id, controle);
+  salvarCard(card, ...mudarColuna(card, 'aprovacao'), ...mudarEstado(card, 'rodando'));
+  const fim = levarParaPrincipal(projeto, card, controle.signal)
+    .then(() => {
+      for (const p of perguntasAbertas(card)) delete p.aberta;
+      comentar(
+        card,
+        { autor: 'Sistema', tipo: 'entrega', texto: textoDaPublicacao(card) },
+        { evento: 'card.entrega', dados: { entrega: card.entrega } },
+        ...mudarColuna(card, 'concluido'),
+        ...mudarEstado(card, 'parado'),
+      );
+      void concluir(card);
+    })
+    .catch((err: Error) => {
+      // O servidor vai cair: quando ele voltar, a publicação recomeça de onde parou.
+      if (desligando) return;
+      if (err instanceof RecusaDoRepositorio) {
+        devolverRecusas(card, [err]);
+        return;
+      }
+      console.error(`[equipe] publicação do card #${card.numero}:`, err);
+      const entrou = card.entrega!.repos.filter((r) => r.principal).map((r) => r.nome);
+      const motivo = mascarar(card.projetoId, `Não consegui publicar${entrou.length ? ` tudo (já entrou: ${entrou.join(', ')})` : ''}: ${err.message}`).slice(0, 1000);
+      comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: motivo }, ...mudarEstado(card, 'erro', motivo));
+    })
+    .finally(() => {
+      publicacoes.delete(card.id);
+      terminos.delete(card.id);
+      avisarQuadro();
+      despachar();
+    });
+  terminos.set(card.id, fim);
+}
+
+function textoDaPublicacao(card: Card): string {
+  return card.entrega!.repos
+    .filter((r) => r.principal)
+    .map((r) => `- **${r.nome}**: ${r.commits} ${r.commits === 1 ? 'commit' : 'commits'} na \`${r.alvo}\` (\`${r.principal!.slice(0, 9)}\`)`)
+    .join('\n')
+    .replace(/^/, '**Aprovado e publicado**\n\n');
 }
 
 async function limparDisco(projeto: Projeto, card: Card): Promise<void> {
@@ -476,6 +574,7 @@ function textoDaEntrega(card: Card): string {
   return e.repos
     .map((r) => {
       const commits = `${r.commits} ${r.commits === 1 ? 'commit' : 'commits'}`;
+      if (r.principal) return `- **${r.nome}**: já está na \`${r.alvo}\``;
       if (r.pr) return `- **${r.nome}**: ${commits}, [abrir o pull request](${r.pr})`;
       if (r.publicado) return `- **${r.nome}**: ${commits} na branch \`${e.branch}\`${r.aviso ? `. Não consegui abrir o pull request: ${r.aviso}` : ''}`;
       return `- **${r.nome}**: ${commits} prontos na branch \`${e.branch}\`, mas não publiquei: ${r.aviso ?? 'motivo desconhecido'}`;
@@ -507,6 +606,11 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
   }
   if (card.tipo === 'ambiente' && coluna !== 'concluido') {
     throw new ErroDaEquipe(409, 'o card de ambiente anda sozinho. Para refazer, use Preparar ambiente no projeto');
+  }
+  if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'este card está sendo publicado agora. Espere terminar');
+  if (card.coluna === 'aprovacao' && coluna === 'concluido' && aPublicar(card).length) {
+    publicarAprovado(card);
+    return;
   }
   const trabalhando = doCard(card.id).length > 0;
   let estado: Estado = 'parado';
@@ -545,6 +649,9 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
   const mudancas = [...mudarColuna(card, coluna), ...mudarEstado(card, estado)];
   if (ordem !== undefined) card.ordem = ordem;
   salvarCard(card, ...mudancas);
+  if (coluna === 'concluido' && card.subtarefas.some((s) => s.status === 'feita') && (!card.entrega || aPublicar(card).length)) {
+    comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: 'Concluído sem publicar: o código deste card não entrou na branch principal.' });
+  }
   if (coluna === 'concluido') void concluir(card);
   despachar();
 }
@@ -553,7 +660,7 @@ async function concluir(card: Card): Promise<void> {
   try {
     const projeto = obterProjeto(card.projetoId);
     if (card.missao) {
-      const prs = (card.entrega?.repos ?? []).flatMap((r) => (r.pr ? [`- ${r.nome}: ${r.pr}`] : []));
+      const prs = (card.entrega?.repos ?? []).flatMap((r) => (r.pr || r.principal ? [`- ${r.nome}: ${r.principal ? `na ${r.alvo} em ${r.principal.slice(0, 9)}` : 'fora da branch principal'}${r.pr ? ` (${r.pr})` : ''}`] : []));
       await registrarEntrega(projeto, card.numero, card.titulo, [card.missao.resumo, ...(prs.length ? ['', ...prs] : [])].join('\n'));
     }
     await limparDisco(projeto, card);
@@ -563,6 +670,7 @@ async function concluir(card: Card): Promise<void> {
 }
 
 export function pararCard(card: Card): void {
+  if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'a publicação não para no meio. Espere terminar');
   if (card.estado !== 'fila' && card.estado !== 'rodando') throw new ErroDaEquipe(409, 'este card não está em andamento');
   interromper(card);
   if (card.tipo === 'ambiente') definirAmbiente(card.projetoId, 'erro', 'preparação parada por você');
@@ -592,6 +700,10 @@ export function comentarComoPessoa(card: Card, texto: string, prints: Print[], {
   for (const p of perguntas) delete p.aberta;
   comentar(card, { autor, tipo: perguntas.length ? 'resposta' : 'comentario', texto: texto.trim(), prints });
   if (!perguntas.length || confirma) return;
+  if (publicacoes.has(card.id)) {
+    comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: 'A resposta chegou durante a publicação, que segue. Se ela muda algo, arraste o card para o Orquestrador depois.' });
+    return;
+  }
   const imagens = prints.map((p) => caminhoDoPrint(card.id, p.arquivo)).filter(Boolean);
   const resposta = [texto.trim(), ...(imagens.length ? [`Imagens (abra com Read):\n${imagens.join('\n')}`] : [])].filter(Boolean).join('\n\n');
   encaminharResposta(card, perguntas, recadoDaResposta(perguntas, resposta));
@@ -620,6 +732,7 @@ function encaminharResposta(card: Card, perguntas: Comentario[], recado: string)
 }
 
 export async function removerCard(card: Card): Promise<void> {
+  if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'este card está sendo publicado agora. Espere terminar');
   interromper(card);
   card.estado = 'parado';
   await Promise.all(doCard(card.id).map((a) => terminos.get(a.id)));
@@ -694,6 +807,7 @@ function resumoDoCard(c: Card) {
     comentarios: c.comentarios.length,
     prints: c.comentarios.reduce((n, x) => n + (x.prints?.length ?? 0), 0),
     ultimoPrint: comPrint?.prints?.at(-1)?.arquivo ?? null,
+    aPublicar: aPublicar(c).map(({ nome, alvo }) => ({ nome, alvo: alvo ?? 'main' })),
   };
 }
 
@@ -737,12 +851,22 @@ export async function iniciarEquipe(): Promise<void> {
   ligada = true;
   relogio = setInterval(despachar, 15_000);
   relogio.unref();
+  // Aprovados que o servidor deixou no meio do caminho: publicar de novo não repete o que já entrou.
+  for (const card of listarCards()) {
+    if (card.coluna !== 'aprovacao' || card.estado !== 'rodando') continue;
+    try {
+      publicarAprovado(card);
+    } catch (err) {
+      salvarCard(card, ...mudarEstado(card, 'erro', (err as Error).message));
+    }
+  }
   despachar();
 }
 
 /** O servidor caiu ou fez deploy no meio: o que estava rodando volta para a fila. */
 function retomarInterrompidos(): void {
   for (const card of listarCards()) {
+    if (card.coluna === 'aprovacao') continue; // era uma publicação: quem retoma é o iniciarEquipe
     const presas = card.execucoes.filter((e) => e.status === 'rodando' || (e.status === 'interrompida' && card.estado === 'rodando' && e === card.execucoes.at(-1)));
     if (!presas.length && card.estado !== 'rodando') continue;
     let demais = false;
@@ -782,6 +906,7 @@ export async function pararEquipe(): Promise<void> {
     a.interrompido ??= 'desligando';
     a.abort.abort();
   }
+  for (const p of publicacoes.values()) p.abort();
   await Promise.allSettled([...terminos.values()]);
   pararWebhooks();
   await esperarGravacoes();

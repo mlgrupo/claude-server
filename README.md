@@ -7,7 +7,7 @@ Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/
 - **Persistente:** conversas, sessões do Claude, cérebro, skills e workspace ficam no volume `/data`.
 - **Terminal no navegador:** um shell `bash` no container, pelo menu *Terminal* da interface, com Claude Code, Codex e Gemini CLI.
 - **Contas:** cada pessoa da equipe entra com a própria conta do Claude, do Codex e do Gemini, e escolhe qual está em uso (menu *Contas*).
-- **Equipe de desenvolvimento:** um kanban em que você arrasta o card para o Orquestrador e o Claude faz o resto: monta a missão, desenvolve (Frontend e Backend), testa no navegador e entrega com prints e pull request.
+- **Equipe de desenvolvimento:** um kanban em que você arrasta o card para o Orquestrador e o Claude faz o resto: monta a missão, desenvolve (Frontend e Backend), testa no navegador, entrega com prints e, quando você aprova, publica na `main`.
 - **Agentes especializados:** outros sistemas (o HofOS, por exemplo) chamam `POST /api/v1/agentes/executar`; todos os pedidos usam exclusivamente a assinatura ChatGPT/Codex selecionada em **Contas**, sem fallback para Claude ou API.
 - **Estagiário no Slack:** transforma as mensagens do canal de tickets em tarefas no HofOS e no kanban daqui, e responde a equipe sobre as tarefas em linguagem simples.
 - **Escritório:** o [Habblaud](https://github.com/marmottajr/habblaud) (pixel art, MIT) mostra cada agente trabalhando ao vivo, num endereço próprio com login.
@@ -71,7 +71,9 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 - **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
 - **Isolamento:** cada card tem a própria pasta (git worktree), branch (`habblaud/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
 - **Tudo ao mesmo tempo:** vários cards andam juntos, e dentro do card o frontend começa junto com o backend, com o contrato da rota escrito nas duas subtarefas (o Tester confere a ligação de verdade). No mesmo repositório do mesmo card, uma subtarefa por vez. Cada missão nova sabe o que os outros cards estão mexendo.
-- **Entrega:** aprovado nos testes, o servidor publica a branch e abre um pull request por repositório no GitHub. O merge é seu. Precisa de acesso de escrita: `gh auth login` e `gh auth setup-git` no Terminal, ou `GH_TOKEN`.
+- **Entrega:** aprovado nos testes, o servidor publica a branch e abre um pull request por repositório no GitHub, para quem quiser ver o código antes. Precisa de acesso de escrita: `gh auth login` e `gh auth setup-git` no Terminal, ou `GH_TOKEN`.
+- **Aprovar publica:** quando você aprova (botão ou arrastar para *Concluído*), o código entra na `main` de cada repositório, por cima do que já está lá, e só então o card vai para *Concluído*. Se a `main` sobe sozinha para produção, a mudança vai para o ar. O push é feito pelo servidor e passa pelas travas do repositório (hook de pre-push), nunca com `--no-verify`. Com mais de um repositório, o primeiro só entra depois que as travas dos outros passarem.
+- **Se o repositório recusar:** trava que barrou (changelog, teste) ou conflito com a `main` devolvem o card para os devs, com a saída, e ele volta para a sua aprovação depois do Tester. Falta de acesso ou `main` protegida param o card com o motivo. Um card fechado sem entrar na `main` mostra isso e tem o botão *Publicar na main*.
 - **Deploy no meio:** o que estava rodando volta para a fila e continua a mesma sessão.
 - **Cérebro:** cada projeto tem `brain/projetos/<id>/` com `mapa.md`, `ambiente.md`, `decisoes.md` e `entregas.md`, versionados. Toda tarefa nova lê isso antes de começar, e o chat também enxerga. Você registra decisões na tela do projeto.
 - **Ao vivo:** o topo do quadro mostra o que cada agente faz agora, a aba *Trabalho dos agentes* do card mostra passo a passo, e no Escritório cada card vira uma sala.
@@ -200,9 +202,9 @@ Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depo
 
 1. uma task na Esteira do HofOS, com o Estagiário como responsável: título, contexto, objetivo, critério de conclusão, área, prioridade, prazo (só se a pessoa disser), o pedido original, o link da conversa e os anexos;
 2. um card no Backlog do kanban deste servidor (projeto de `ESTAGIARIO_KANBAN_PROJETO`, padrão `hofos`), com as imagens anexadas. Nenhum agente começa sozinho: uma pessoa arrasta o card;
-3. uma confirmação curta na thread, com uma pergunta se faltar algo essencial.
+3. uma confirmação curta na thread, dizendo o que entendeu do pedido, com uma pergunta se faltar algo essencial.
 
-**Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso, só escreve na thread se a equipe tiver uma pergunta (uma vez cada); o que responderem lá vale como resposta no card. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
+**Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez, em um parágrafo simples que conta o que foi feito. Um card cujo código não entrou na `main` ainda não conta como pronto. As mensagens são escritas na hora e variam (ele relê as últimas para não repetir), e nenhuma sai com travessão. Sem o modelo, usa textos prontos em rodízio. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso, só escreve na thread se a equipe tiver uma pergunta (uma vez cada); o que responderem lá vale como resposta no card. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
 
 O que escreverem na thread e importar para a tarefa vira comentário na task e no card, com autor e anexos.
 

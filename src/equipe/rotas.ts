@@ -10,6 +10,7 @@ import {
   ouvirAoVivo,
   pararCard,
   prepararAmbiente,
+  publicarAprovado,
   quadro,
   removerCard,
   removerProjeto,
@@ -147,6 +148,12 @@ export function rotasDaEquipe(): Router {
     const c = card(req);
     tentarDeNovo(c);
     res.json(c);
+  }));
+  // Para um card que foi concluído sem o código entrar na branch principal. Na aprovação, basta mover para Concluído.
+  r.post('/cards/:id/publicar', rota((req, res) => {
+    const c = card(req);
+    publicarAprovado(c);
+    res.status(202).json(c);
   }));
   r.get('/cards/:id/prints/:arquivo', rota((req, res) => enviarPrint(res, card(req).id, String(req.params.arquivo))));
   r.get('/cards/:id/execucoes/:execucao', rota(async (req, res) => {

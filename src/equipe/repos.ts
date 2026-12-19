@@ -15,9 +15,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { agentEnv, config } from '../config.js';
+import { ambienteDoProjeto, config } from '../config.js';
+import { comLimites } from '../limites.js';
 import { slug } from './loja.js';
-import { ErroDaEquipe, type Card, type Entrega, type Projeto, type Repo } from './tipos.js';
+import { ErroDaEquipe, type Card, type Entrega, type Projeto, type Repo, type RepoEntregue } from './tipos.js';
 
 const executar = promisify(execFile);
 
@@ -42,25 +43,73 @@ function emFila<T>(chave: string, fn: () => Promise<T>): Promise<T> {
   return proxima;
 }
 
-async function rodar(cmd: 'git' | 'gh', args: string[], cwd: string, limiteMs = 120_000): Promise<string> {
-  const env = { ...agentEnv(), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes' };
+/** Guarda a saída inteira: quem conserta a recusa de um push precisa dela, não só do fim. */
+class ErroDoComando extends ErroDaEquipe {
+  constructor(status: number, mensagem: string, readonly saida: string) {
+    super(status, mensagem);
+  }
+}
+
+interface Opcoes {
+  limiteMs?: number;
+  /** Roda código do repositório (testes das travas): usa a parcela de processador dos agentes. */
+  pesado?: boolean;
+  signal?: AbortSignal;
+}
+
+async function rodar(cmd: 'git' | 'gh' | 'npm', args: string[], cwd: string, { limiteMs = 120_000, pesado = false, signal }: Opcoes = {}): Promise<string> {
+  const env = { ...ambienteDoProjeto(), GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GIT_SSH_COMMAND: 'ssh -oBatchMode=yes' };
+  const [comando, argumentos] = pesado ? comLimites(cmd, args, { cede: true }) : [cmd, args];
   try {
-    const { stdout } = await executar(cmd, args, { cwd, env: env as NodeJS.ProcessEnv, timeout: limiteMs, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout } = await executar(comando, argumentos, { cwd, env: env as NodeJS.ProcessEnv, timeout: limiteMs, maxBuffer: 32 * 1024 * 1024, signal });
     return stdout.trim();
   } catch (err) {
-    const e = err as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
-    if (e.killed) throw new ErroDaEquipe(504, `${cmd} ${args[0]} passou de ${limiteMs / 1000} s`);
-    throw new ErroDaEquipe(502, explicar(e.stderr?.trim() || e.message));
+    const e = err as NodeJS.ErrnoException & { stdout?: string; stderr?: string; killed?: boolean };
+    const saida = [e.stdout, e.stderr].map((x) => x?.trim()).filter(Boolean).join('\n') || e.message;
+    if (e.killed && !signal?.aborted) throw new ErroDoComando(504, `${cmd} ${args[0]} passou de ${limiteMs / 1000} s`, saida);
+    throw new ErroDoComando(502, explicar(e.stderr?.trim() || e.message), saida);
   }
 }
 
 const git = (cwd: string, ...args: string[]) => rodar('git', args, cwd);
+const deuCerto = (cwd: string, ...args: string[]) => git(cwd, ...args).then(() => true, () => false);
+
+const SEM_ACESSO = /could not read Username|Authentication failed|Permission denied \(publickey\)|Repository not found|terminal prompts disabled/i;
 
 function explicar(erro: string): string {
-  if (/could not read Username|Authentication failed|Permission denied \(publickey\)|Repository not found|terminal prompts disabled/i.test(erro)) {
+  if (SEM_ACESSO.test(erro)) {
     return `sem acesso ao repositório: confira o link e entre no GitHub com uma conta que tenha acesso (no Terminal: gh auth login e gh auth setup-git, ou a variável GH_TOKEN). Detalhe: ${erro.slice(-300)}`;
   }
   return erro.slice(-600);
+}
+
+/**
+ * O repositório não aceitou o trabalho, e quem resolve são os devs: uma trava do
+ * push (changelog, testes) ou conflito com o que entrou na branch principal.
+ */
+export class RecusaDoRepositorio extends ErroDaEquipe {
+  constructor(readonly repo: string, readonly tipo: 'travas' | 'conflito', readonly alvo: string, readonly detalhe: string) {
+    super(409, tipo === 'travas' ? `as travas do repositório ${repo} recusaram o push` : `o trabalho conflita com o que entrou na ${alvo} de ${repo}`);
+  }
+}
+
+/** Alguém publicou entre a nossa leitura e o nosso push. */
+class AlvoAndou extends ErroDaEquipe {}
+
+/** As travas do push rodam os testes do projeto. */
+const LIMITE_DO_PUSH_MS = 20 * 60_000;
+
+async function empurrar(arvore: string, repo: string, alvo: string, args: string[], signal?: AbortSignal): Promise<void> {
+  try {
+    await rodar('git', ['push', ...args], arvore, { limiteMs: LIMITE_DO_PUSH_MS, pesado: true, signal });
+  } catch (err) {
+    const { saida } = err as ErroDoComando;
+    if (signal?.aborted || !/failed to push some refs/.test(saida)) throw err;
+    // O git marca com "! [...]" a branch que o GitHub não aceitou. Sem essa linha, quem barrou foi o hook, aqui mesmo.
+    if (/^ ! \[remote rejected\]/m.test(saida)) throw new ErroDaEquipe(409, `o GitHub não deixa publicar direto na ${alvo} de ${repo}: ${saida.slice(-400)}`);
+    if (/^ ! \[rejected\]/m.test(saida)) throw new AlvoAndou(409, `a branch mudou no GitHub enquanto eu publicava ${repo}`);
+    throw new RecusaDoRepositorio(repo, 'travas', alvo, saida.slice(-6_000));
+  }
 }
 
 async function branchPadrao(base: string, repo: Repo): Promise<string> {
@@ -81,11 +130,11 @@ export function atualizarBases(projeto: Projeto): Promise<void> {
       if (existsSync(path.join(base, '.git'))) {
         // O link pode ter mudado no cadastro.
         if ((await git(base, 'remote', 'get-url', 'origin')) !== repo.url) await git(base, 'remote', 'set-url', 'origin', repo.url);
-        await rodar('git', ['fetch', '--prune', 'origin'], base, 10 * 60_000);
+        await rodar('git', ['fetch', '--prune', 'origin'], base, { limiteMs: 10 * 60_000 });
       } else {
         await fs.mkdir(path.dirname(base), { recursive: true });
         await fs.rm(base, { recursive: true, force: true }); // clone que parou no meio
-        await rodar('git', ['clone', '--', repo.url, base], path.dirname(base), 20 * 60_000);
+        await rodar('git', ['clone', '--', repo.url, base], path.dirname(base), { limiteMs: 20 * 60_000 });
       }
     }
   });
@@ -122,30 +171,128 @@ export async function pendencias(projeto: Projeto, card: Card): Promise<string[]
   return saida;
 }
 
-/** Publica a branch do card e abre (ou atualiza) um PR por repositório com mudança. */
-export async function publicar(projeto: Projeto, card: Card, corpoDoPr: string): Promise<Entrega> {
+const noGitHub = (repo: Repo) => repo.url.startsWith('https://github.com/') || repo.url.startsWith('git@github.com:');
+
+/**
+ * Publica a branch do card e abre (ou atualiza) um PR por repositório com mudança.
+ * `recusas`: o que as travas dos repositórios barraram, para os devs resolverem.
+ */
+export async function publicar(projeto: Projeto, card: Card, corpoDoPr: string): Promise<{ entrega: Entrega; recusas: RecusaDoRepositorio[] }> {
   const entrega: Entrega = { branch: card.entrega?.branch ?? branchDoCard(card), repos: [], em: new Date().toISOString() };
+  const recusas: RecusaDoRepositorio[] = [];
   for (const repo of projeto.repos) {
     const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
     if (!existsSync(arvore)) continue;
-    const item: Entrega['repos'][number] = { nome: repo.nome, commits: 0, publicado: false };
+    const anterior = card.entrega?.repos.find((r) => r.nome === repo.nome);
+    const item: RepoEntregue = { nome: repo.nome, commits: 0, publicado: false };
     try {
       const alvo = await branchPadrao(pastaBase(projeto, repo), repo);
+      item.alvo = alvo;
       entrega.branch = await git(arvore, 'rev-parse', '--abbrev-ref', 'HEAD');
       item.commits = Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`));
-      if (!item.commits) continue; // este repositório não mudou
-      entrega.repos.push(item);
-      await rodar('git', ['push', '--set-upstream', 'origin', `HEAD:refs/heads/${entrega.branch}`], arvore, 5 * 60_000);
-      item.publicado = true;
-      if (repo.url.startsWith('https://github.com/') || repo.url.startsWith('git@github.com:')) {
-        item.pr = await abrirPr(arvore, alvo, entrega.branch, `#${card.numero} ${card.titulo}`, corpoDoPr);
+      if (!item.commits) {
+        if (anterior?.principal) entrega.repos.push(anterior); // já entrou numa aprovação anterior
+        continue;
       }
+      entrega.repos.push(item);
+      const sha = await git(arvore, 'rev-parse', 'HEAD');
+      // Depois de um conflito resolvido, a branch foi reescrita. Só passa por cima do que o próprio sistema publicou.
+      const reescreve = anterior?.sha ? [`--force-with-lease=refs/heads/${entrega.branch}:${anterior.sha}`] : [];
+      await empurrar(arvore, repo.nome, alvo, [...reescreve, '--set-upstream', 'origin', `HEAD:refs/heads/${entrega.branch}`]);
+      Object.assign(item, { publicado: true, sha });
+      if (noGitHub(repo)) item.pr = await abrirPr(arvore, alvo, entrega.branch, `#${card.numero} ${card.titulo}`, corpoDoPr);
     } catch (err) {
+      if (err instanceof RecusaDoRepositorio) recusas.push(err);
       item.aviso = (err as Error).message;
       if (!entrega.repos.includes(item)) entrega.repos.push(item);
     }
   }
-  return entrega;
+  return { entrega, recusas };
+}
+
+/** O que a equipe terminou e ainda não está na branch principal. */
+export const aPublicar = (card: Pick<Card, 'entrega'>): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.commits > 0 && !r.principal);
+
+const MAX_TENTATIVAS = 3;
+
+/**
+ * A pessoa aprovou: o trabalho entra na branch principal de cada repositório, por
+ * cima do que já está lá e passando pelas travas dele, como se um dev desse o push.
+ * Dá para chamar de novo: o que já entrou não entra duas vezes.
+ */
+export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSignal): Promise<void> {
+  return emFila(`principal:${projeto.id}`, async () => {
+    await prepararPasta(projeto, card);
+    for (let tentativa = 1; ; tentativa++) {
+      const prontos: Array<{ arvore: string; item: RepoEntregue; alvo: string }> = [];
+      for (const item of aPublicar(card)) {
+        const repo = projeto.repos.find((r) => r.nome === item.nome);
+        if (!repo) throw new ErroDaEquipe(409, `o repositório ${item.nome} saiu do projeto: publique a branch ${card.entrega?.branch} por fora`);
+        const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
+        const alvo = await branchPadrao(pastaBase(projeto, repo), repo);
+        item.alvo = alvo;
+        await alinhar(projeto, arvore, alvo, card.entrega!.branch, item);
+        if (item.principal) continue;
+        await instalarDependencias(arvore, signal);
+        prontos.push({ arvore, item, alvo });
+      }
+      const destino = (p: (typeof prontos)[number]) => ['origin', `HEAD:refs/heads/${p.alvo}`];
+      try {
+        // O primeiro só entra depois que as travas dos outros passarem: meia tarefa no ar é pior do que nenhuma.
+        for (const p of prontos.slice(1)) await empurrar(p.arvore, p.item.nome, p.alvo, ['--dry-run', ...destino(p)], signal);
+        for (const p of prontos) {
+          const sha = await git(p.arvore, 'rev-parse', 'HEAD');
+          await empurrar(p.arvore, p.item.nome, p.alvo, destino(p), signal);
+          p.item.principal = sha;
+          delete p.item.aviso;
+          // Com os mesmos commits, o GitHub marca o pull request como aceito sozinho.
+          const noPr = await git(p.arvore, 'rev-parse', `refs/remotes/origin/${card.entrega!.branch}`).catch(() => '');
+          if (p.item.pr && noPr !== sha) {
+            await rodar('gh', ['pr', 'close', p.item.pr, '--comment', `Publicado na ${p.alvo} em ${sha.slice(0, 9)}, por cima do que tinha entrado nela.`], p.arvore).catch((err: Error) =>
+              console.warn(`[equipe] ${p.item.pr} continua aberto: ${err.message}`),
+            );
+          }
+        }
+        return;
+      } catch (err) {
+        if (!(err instanceof AlvoAndou) || tentativa >= MAX_TENTATIVAS) throw err;
+      }
+    }
+  });
+}
+
+/** Põe os commits do card em cima do que está hoje na branch principal. Se já estão lá, marca `principal`. */
+async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: string, item: RepoEntregue): Promise<void> {
+  await emFila(projeto.id, () => rodar('git', ['fetch', 'origin'], arvore, { limiteMs: 10 * 60_000 }));
+  if (item.pr) {
+    // Aceitaram o pull request no site.
+    const aceito = await rodar('gh', ['pr', 'view', item.pr, '--json', 'mergeCommit', '--jq', '.mergeCommit.oid // ""'], arvore).catch(() => '');
+    if (aceito) {
+      item.principal = aceito;
+      return;
+    }
+  }
+  const remota = `refs/remotes/origin/${branch}`;
+  if ((await deuCerto(arvore, 'rev-parse', '--verify', '--quiet', remota)) && (await git(arvore, 'rev-parse', remota)) !== item.sha && !(await deuCerto(arvore, 'merge-base', '--is-ancestor', remota, 'HEAD'))) {
+    throw new ErroDaEquipe(409, `alguém mudou a branch ${branch} de ${item.nome} no GitHub. Para não perder essa mudança, aceite o pull request por lá e aprove de novo`);
+  }
+  if (!(await deuCerto(arvore, 'merge-base', '--is-ancestor', `origin/${alvo}`, 'HEAD'))) {
+    try {
+      await git(arvore, 'rebase', '--autostash', `origin/${alvo}`);
+    } catch (err) {
+      const arquivos = await git(arvore, 'diff', '--name-only', '--diff-filter=U').catch(() => '');
+      await git(arvore, 'rebase', '--abort').catch(() => undefined);
+      if (!arquivos) throw err;
+      throw new RecusaDoRepositorio(item.nome, 'conflito', alvo, arquivos);
+    }
+  }
+  if (!Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`))) item.principal = await git(arvore, 'rev-parse', 'HEAD');
+}
+
+/** A pasta do card foi refeita (ele já tinha sido concluído): as travas precisam das dependências. */
+async function instalarDependencias(arvore: string, signal: AbortSignal): Promise<void> {
+  if (!existsSync(path.join(arvore, 'package-lock.json')) || existsSync(path.join(arvore, 'node_modules'))) return;
+  await rodar('npm', ['ci', '--no-audit', '--no-fund'], arvore, { limiteMs: 15 * 60_000, pesado: true, signal });
 }
 
 async function abrirPr(arvore: string, alvo: string, branch: string, titulo: string, corpo: string): Promise<string> {

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { registrarLimite } from '../agentes.js';
-import { agentEnv, config } from '../config.js';
+import { ambienteDoProjeto, config } from '../config.js';
 import { comLimites } from '../limites.js';
 import { NEEDS_HUMAN_TOOLS, describeError, previewResult, summarizeTool } from '../runner.js';
 import { servidorDoKanban, type Contexto } from './ferramentas.js';
@@ -52,8 +52,8 @@ export function portaDaEtapa(numero: number, chave: string): number {
  * GitHub (quem publica é o servidor, depois do Tester), mais as variáveis de teste.
  */
 export function ambienteDoAgente(ctx: Contexto, tmp: string): Record<string, string | undefined> {
-  const env = agentEnv();
-  for (const k of ['PORT', 'NODE_ENV', 'APP_URL', 'DATA_DIR', 'ESCRITORIO_HOSTS', 'GH_TOKEN', 'GITHUB_TOKEN']) delete env[k];
+  const env = ambienteDoProjeto();
+  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN']) delete env[k];
   const porta = String(portaDaEtapa(ctx.card.numero, ctx.chave));
   return {
     ...env,

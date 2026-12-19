@@ -16,7 +16,7 @@ const equipe = (() => {
     desenvolvimento: 'Os devs pegam daqui a missão pronta.',
     testes: 'O Tester confere tudo antes da entrega.',
     aprovacao: 'O que foi aprovado nos testes espera você aqui.',
-    concluido: 'Arraste para cá o que você aprovou.',
+    concluido: 'Arraste para cá o que você aprovou: o código entra na main.',
   };
   const PRIORIDADES = [['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta'], ['urgente', 'Urgente']];
   const AMBIENTE = {
@@ -130,7 +130,7 @@ const equipe = (() => {
 
   function atualizar() {
     avisarPerguntas();
-    const precisam = dados.cards.filter((c) => c.perguntas.length || c.estado === 'erro' || c.coluna === 'aprovacao').length;
+    const precisam = dados.cards.filter((c) => c.perguntas.length || c.estado === 'erro' || (c.coluna === 'aprovacao' && c.estado !== 'rodando')).length;
     const selo = $('#tarefas-badge');
     selo.hidden = !precisam;
     selo.textContent = precisam;
@@ -238,6 +238,10 @@ const equipe = (() => {
     const ordem = antes !== undefined && depois !== undefined ? (antes + depois) / 2 : antes !== undefined ? antes + 1000 : depois !== undefined ? depois - 1000 : Date.now();
     lista.closest('.col').classList.remove('over');
     arrastando = null;
+    if (coluna === 'concluido' && !confirmaAprovacao(card, card.aPublicar)) {
+      pintarQuadro();
+      return;
+    }
     // Já mostra no lugar; se o servidor recusar, o próximo quadro desfaz.
     const de = { coluna: card.coluna, ordem: card.ordem };
     Object.assign(card, { coluna, ordem });
@@ -285,6 +289,11 @@ const equipe = (() => {
     alerta.replaceChildren(msg, ' ', msg ? h('a', { href: dados.claude ? '#/projetos/novo' : '#/contas' }, dados.claude ? 'Cadastrar projeto' : 'Abrir Contas') : '');
   }
 
+  const AVISO_DO_AR = 'Se o projeto sobe sozinho a partir dela, a mudança vai para o ar.';
+  const destinoDe = (repos) => [...new Set(repos.map((r) => r.alvo ?? 'main'))].join(' e ') || 'main';
+
+  const confirmaAprovacao = (card, repos) => card.coluna !== 'aprovacao' || !repos.length || confirm(`Aprovar o card #${card.numero} e publicar na ${destinoDe(repos)}? ${AVISO_DO_AR}`);
+
   const VERBO = { Bash: 'rodando', Read: 'lendo', Edit: 'editando', Write: 'escrevendo', Grep: 'procurando', Glob: 'procurando', Skill: 'usando a skill', Agent: 'com ajuda de', Task: 'com ajuda de', TodoWrite: 'organizando', WebFetch: 'lendo', WebSearch: 'pesquisando', comentar: 'comentando', anexar_print: 'anexando print', perguntar: 'perguntando', registrar_decisao: 'registrando decisão' };
   function descreverAtividade(a) {
     if (!a) return 'começando';
@@ -298,11 +307,13 @@ const equipe = (() => {
   function linhaDeEstado(c) {
     if (c.estado === 'erro') return h('p', { class: 'card-state bad' }, `Parou: ${c.motivo ?? 'veja o card'}`);
     if (c.estado === 'rodando') {
+      if (c.coluna === 'aprovacao') return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), `Publicando na ${destinoDe(c.aPublicar)}`));
       const t = dados.equipe.filter((m) => m.trabalho?.cardId === c.id);
       return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), t.length ? `${t.map((m) => m.nome).join(' e ')}: ${descreverAtividade(t[0].trabalho.atividade)}` : 'Em andamento'));
     }
     if (c.estado === 'fila') return h('p', { class: 'card-state' }, dados.semFolga ? 'Na fila: o servidor está cheio, começa assim que houver memória livre' : 'Na fila, esperando um agente livre');
     if (['orquestrador', 'desenvolvimento', 'testes'].includes(c.coluna)) return h('p', { class: 'card-state' }, 'Parado');
+    if (c.coluna === 'concluido' && c.aPublicar.length) return h('p', { class: 'card-state bad' }, `Não entrou na ${destinoDe(c.aPublicar)}`);
     return null;
   }
   function pintarAtividade(cardId) {
@@ -505,6 +516,7 @@ const equipe = (() => {
     });
     const sel = h('select', { 'aria-label': 'Mover para', onchange: acao(async () => {
       try {
+        if (sel.value === 'concluido' && !confirmaAprovacao(card, faltaPublicar)) return;
         aberto.card = await enviar(`/cards/${card.id}/mover`, { coluna: sel.value });
       } finally {
         pintarCard();
@@ -512,6 +524,14 @@ const equipe = (() => {
     }) }, COLUNAS.map(([v, n]) => h('option', { value: v }, n)));
     sel.value = card.coluna;
     const andando = ['fila', 'rodando'].includes(card.estado);
+    const faltaPublicar = (card.entrega?.repos ?? []).filter((r) => r.commits && !r.principal);
+    const publicando = card.coluna === 'aprovacao' && card.estado === 'rodando';
+    const destino = destinoDe(faltaPublicar);
+    const publicar = acao(async () => {
+      aberto.card = await enviar(`/cards/${card.id}/publicar`);
+      pintarCard();
+    });
+    sel.disabled = publicando;
     const noMeio = ['orquestrador', 'desenvolvimento', 'testes'].includes(card.coluna);
     trocar($('#drawer-head'),
       h('div', { class: 'row' },
@@ -530,12 +550,13 @@ const equipe = (() => {
       h('div', { class: 'row' },
         card.tipo === 'tarefa' && h('label', { class: 'move' }, 'Etapa', sel),
         card.coluna === 'backlog' && botao('Mandar para o Orquestrador', mover('orquestrador'), 'btn-primary'),
-        card.coluna === 'aprovacao' && botao('Aprovar e concluir', mover('concluido'), 'btn-primary'),
+        card.coluna === 'aprovacao' && !publicando && botao(!faltaPublicar.length ? 'Aprovar e concluir' : card.estado === 'erro' ? `Tentar publicar na ${destino} de novo` : `Aprovar e publicar na ${destino}`, mover('concluido'), 'btn-primary'),
+        card.coluna === 'concluido' && faltaPublicar.length > 0 && botao(`Publicar na ${destino}`, (e) => confirm(`Publicar o card #${card.numero} na ${destino}? ${AVISO_DO_AR}`) && publicar(e), 'btn-primary'),
         noMeio && ['erro', 'parado'].includes(card.estado) && botao('Tentar de novo', acao(async () => {
           aberto.card = await enviar(`/cards/${card.id}/tentar`);
           pintarCard();
         }), 'btn-primary'),
-        andando && botao('Parar', acao(async () => {
+        andando && !publicando && botao('Parar', acao(async () => {
           aberto.card = await enviar(`/cards/${card.id}/parar`);
           pintarCard();
         }), 'btn-stop'),
@@ -548,7 +569,9 @@ const equipe = (() => {
           pintarCard();
         })), h('span', {}, 'ou responda nos comentários, aqui embaixo.'))),
       card.estado === 'erro' && h('div', { class: 'banner bad' }, h('strong', {}, 'O trabalho parou'), h('p', {}, card.motivo)),
-      card.coluna === 'aprovacao' && h('div', { class: 'banner' }, h('p', {}, 'O Tester aprovou. Confira os prints e conclua. Para pedir um ajuste, comente o que mudar e mova para o Orquestrador.')));
+      publicando && h('div', { class: 'banner' }, h('p', {}, h('strong', {}, `Publicando na ${destino}. `), 'As travas de cada repositório rodam agora, e isso leva alguns minutos. O card vai sozinho para Concluído.')),
+      card.coluna === 'aprovacao' && !andando && h('div', { class: 'banner' }, h('p', {}, 'O Tester aprovou. Confira os prints e aprove. ', faltaPublicar.length > 0 && `O código entra na ${destino} na hora. ${AVISO_DO_AR} `, 'Para pedir um ajuste, comente o que mudar e mova para o Orquestrador.')),
+      card.coluna === 'concluido' && faltaPublicar.length > 0 && h('div', { class: 'banner bad' }, h('strong', {}, `Este trabalho não entrou na ${destino}`), h('p', {}, `Falta publicar ${faltaPublicar.map((r) => r.nome).join(' e ')}.`)));
     $('#drawer-text').placeholder = perguntas.length ? 'Escreva a resposta…' : 'Comente ou oriente a equipe. Cole prints aqui.';
     $('#drawer-send').textContent = perguntas.length ? 'Responder' : 'Comentar';
 

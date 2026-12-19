@@ -122,8 +122,23 @@ export interface Execucao {
 
 export interface Entrega {
   branch: string;
-  repos: Array<{ nome: string; commits: number; publicado: boolean; pr?: string; aviso?: string }>;
+  repos: RepoEntregue[];
   em: string;
+}
+
+export interface RepoEntregue {
+  nome: string;
+  commits: number;
+  /** A branch do card está no GitHub. */
+  publicado: boolean;
+  /** Último commit que o sistema mandou para a branch do card. */
+  sha?: string;
+  pr?: string;
+  aviso?: string;
+  /** Branch para onde o código vai quando a pessoa aprova (normalmente, main). */
+  alvo?: string;
+  /** Commit em que o trabalho entrou no alvo. Ausente: ainda não entrou. */
+  principal?: string;
 }
 
 /** Ponto de retomada de uma etapa: a sessão do Claude e o que chegou para ela enquanto isso (a resposta de uma pergunta). */
