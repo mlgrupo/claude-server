@@ -480,6 +480,42 @@ test('trava do repositório no push: o card volta para os devs com a saída, sem
   }
 });
 
+test('travas em dois repositórios: uma volta só para consertar tudo, sem gastar as reprovações do Tester', async () => {
+  const bases = ['crm-api', 'crm-web'].map((r) => path.join(repos.pastaDoProjeto({ id: 'crm' }), 'base', r));
+  const ganchos = path.join(raiz, 'ganchos-dos-dois');
+  let testes = 0;
+  roteiro = async (p) => {
+    const sub = p.ctx.card.subtarefas.find((s) => s.id === p.ctx.chave);
+    if (sub?.titulo.startsWith('Passar nas travas')) {
+      commit(p, sub.repos[0], 'novidades.md');
+      p.ctx.resultado = { tipo: 'tarefa', resumo: 'pronto' };
+    } else if (p.ctx.chave === 'teste' && ++testes === 2) {
+      p.ctx.resultado = { tipo: 'veredito', aprovado: false, resumo: 'quebrou', criterios: [], problemas: [{ papel: 'backend', titulo: 'Voltar a rota', descricao: 'x', repos: ['crm-api'] }] };
+    } else await caminhoFeliz(p);
+  };
+  const card = novoCard('Duas travas');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação');
+  // As travas chegam depois: quem barra é a publicação na main.
+  await fs.mkdir(ganchos, { recursive: true });
+  await fs.writeFile(path.join(ganchos, 'pre-push'), '#!/bin/sh\n[ -f novidades.md ] || { echo "faltam as novidades" >&2; exit 1; }\n', { mode: 0o755 });
+  for (const b of bases) git(b, 'config', 'core.hooksPath', ganchos);
+  try {
+    const antes = [naMain('crm-api'), naMain('crm-web')];
+    fluxo.moverCard(card, 'concluido');
+    await ate(() => card.coluna !== 'aprovacao', 'devolvido');
+    assert.deepEqual(card.subtarefas.slice(3).map((x) => x.repos[0]), ['crm-api', 'crm-web']);
+    assert.deepEqual([naMain('crm-api'), naMain('crm-web')], antes);
+    // Recusa e reprovação em seguida: com limite 2, contar as duas juntas pararia o card.
+    await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'aprovação depois da reprovação');
+    assert.deepEqual([card.rodada, card.recusas, testes], [3, 1, 3]);
+    fluxo.moverCard(card, 'concluido');
+    await ate(() => card.coluna === 'concluido', 'publicado');
+  } finally {
+    for (const b of bases) git(b, 'config', '--unset', 'core.hooksPath');
+  }
+});
+
 test('concluído sem entrar na main: mostra isso e publica depois, mesmo com a pasta já apagada', async () => {
   roteiro = caminhoFeliz;
   const card = novoCard('Ficou de fora');

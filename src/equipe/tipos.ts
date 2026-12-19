@@ -169,6 +169,8 @@ export interface Card {
   criadoEm: string;
   atualizadoEm: string;
   rodada: number;
+  /** Quantas dessas rodadas foram do repositório recusando a publicação, e não do Tester reprovando. */
+  recusas?: number;
   missao?: Missao;
   subtarefas: Subtarefa[];
   criterios?: CriterioTestado[];

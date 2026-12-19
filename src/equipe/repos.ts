@@ -105,6 +105,27 @@ export class RecusaDoRepositorio extends ErroDaEquipe {
   }
 }
 
+/** Tudo o que barrou a publicação, de uma vez: consertar um repositório por volta custaria um teste inteiro em cada. */
+export class PublicacaoRecusada extends ErroDaEquipe {
+  constructor(readonly recusas: RecusaDoRepositorio[]) {
+    super(409, recusas.map((r) => r.message).join('; '));
+  }
+}
+
+/** Faz em todos, juntando as recusas. Outro erro para na hora. */
+async function emCada<T>(itens: T[], fazer: (item: T) => Promise<void>): Promise<void> {
+  const recusas: RecusaDoRepositorio[] = [];
+  for (const item of itens) {
+    try {
+      await fazer(item);
+    } catch (err) {
+      if (!(err instanceof RecusaDoRepositorio)) throw err;
+      recusas.push(err);
+    }
+  }
+  if (recusas.length) throw new PublicacaoRecusada(recusas);
+}
+
 /** Alguém publicou entre a nossa leitura e o nosso push. */
 class AlvoAndou extends ErroDaEquipe {}
 
@@ -236,21 +257,26 @@ export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSi
     await prepararPasta(projeto, card);
     for (let tentativa = 1; ; tentativa++) {
       const prontos: Array<{ arvore: string; item: RepoEntregue; alvo: string }> = [];
-      for (const item of aPublicar(card)) {
+      await emCada(aPublicar(card), async (item) => {
         const repo = projeto.repos.find((r) => r.nome === item.nome);
         if (!repo) throw new ErroDaEquipe(409, `o repositório ${item.nome} saiu do projeto: publique a branch ${card.entrega?.branch} por fora`);
         const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
         const alvo = await branchPadrao(pastaBase(projeto, repo), repo);
         item.alvo = alvo;
         await alinhar(projeto, arvore, alvo, card.entrega!.branch, item);
-        if (item.principal) continue;
+        if (item.principal) return;
         await instalarDependencias(arvore, signal);
         prontos.push({ arvore, item, alvo });
-      }
+      });
       const destino = (p: (typeof prontos)[number]) => ['origin', `HEAD:refs/heads/${p.alvo}`];
       try {
         // O primeiro só entra depois que as travas dos outros passarem: meia tarefa no ar é pior do que nenhuma.
-        for (const p of prontos.slice(1)) await empurrar(p.arvore, p.item.nome, p.alvo, ['--dry-run', ...destino(p)], signal);
+        const ensaiar = (p: (typeof prontos)[number]) => empurrar(p.arvore, p.item.nome, p.alvo, ['--dry-run', ...destino(p)], signal);
+        await emCada(prontos.slice(1), ensaiar).catch(async (err: Error) => {
+          // Já vai voltar para os devs: aproveita e confere o primeiro também.
+          if (err instanceof PublicacaoRecusada) await emCada(prontos.slice(0, 1), ensaiar).catch((e: Error) => e instanceof PublicacaoRecusada && err.recusas.unshift(...e.recusas));
+          throw err;
+        });
         for (const p of prontos) {
           const sha = await git(p.arvore, 'rev-parse', 'HEAD');
           await empurrar(p.arvore, p.item.nome, p.alvo, destino(p), signal);
@@ -300,9 +326,9 @@ async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: s
   if (!Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`))) item.principal = await git(arvore, 'rev-parse', 'HEAD');
 }
 
-/** A pasta do card foi refeita (ele já tinha sido concluído): as travas precisam das dependências. */
+/** A pasta do card foi refeita (ele já tinha sido concluído): as travas precisam das dependências. O npm só grava esse arquivo no fim da instalação. */
 async function instalarDependencias(arvore: string, signal: AbortSignal): Promise<void> {
-  if (!existsSync(path.join(arvore, 'package-lock.json')) || existsSync(path.join(arvore, 'node_modules'))) return;
+  if (!existsSync(path.join(arvore, 'package-lock.json')) || existsSync(path.join(arvore, 'node_modules', '.package-lock.json'))) return;
   await rodar('npm', ['ci', '--no-audit', '--no-fund'], arvore, { limiteMs: 15 * 60_000, pesado: true, signal });
 }
 

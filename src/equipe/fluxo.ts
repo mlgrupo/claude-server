@@ -55,7 +55,7 @@ import {
   type AnexoDoCard,
   type Membro,
 } from './papeis.js';
-import { aPublicar, apagarPastaDoProjeto, atualizarBases, levarParaPrincipal, limparPasta, pastaDoCard, prepararPasta, publicar, RecusaDoRepositorio } from './repos.js';
+import { aPublicar, apagarPastaDoProjeto, atualizarBases, levarParaPrincipal, limparPasta, pastaDoCard, prepararPasta, PublicacaoRecusada, publicar, RecusaDoRepositorio } from './repos.js';
 import {
   ErroDaEquipe,
   NOME_DA_COLUNA,
@@ -387,6 +387,7 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     }
     card.subtarefas.push(...novas);
     card.rodada = 1;
+    delete card.recusas;
     comentar(
       card,
       { ...quem, tipo: 'missao', texto: r.resumo },
@@ -415,7 +416,8 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     const veredito: Mudanca = { evento: 'card.veredito', dados: { aprovado: r.aprovado, rodada: card.rodada, resumo: r.resumo, criterios: r.criterios, problemas: r.problemas } };
     if (!r.aprovado) {
       const texto = `**Devolvido para os devs**\n\n${r.resumo}\n\n${r.problemas.map((p) => `- **${p.titulo}** (${p.papel}): ${p.descricao}`).join('\n')}`;
-      devolver(card, { ...quem, tipo: 'veredito', texto }, r.problemas, `O Tester reprovou ${config.equipeRodadas} vezes. Leia o último veredito`, veredito);
+      const limite = card.rodada - (card.recusas ?? 0) >= config.equipeRodadas;
+      devolver(card, { ...quem, tipo: 'veredito', texto }, r.problemas, limite && `O Tester reprovou ${config.equipeRodadas} vezes. Leia o último veredito`, veredito);
       return;
     }
     comentar(card, { ...quem, tipo: 'veredito', texto: `**Aprovado nos testes**\n\n${r.resumo}` }, veredito);
@@ -452,10 +454,9 @@ function devolver(
   card: Card,
   comentario: Parameters<typeof comentar>[1],
   problemas: Array<{ papel: PapelDev; titulo: string; descricao: string; repos: string[] }>,
-  motivoDoLimite: string,
+  motivoDoLimite: string | false,
   ...mudancas: Mudanca[]
 ): void {
-  const limite = card.rodada >= config.equipeRodadas;
   card.rodada++;
   card.subtarefas.push(...novasSubtarefas(card, card.rodada, problemas.map((p) => ({ papel: p.papel, titulo: p.titulo, instrucoes: p.descricao, repos: p.repos, dependeDe: [] }))));
   comentar(
@@ -463,7 +464,7 @@ function devolver(
     comentario,
     ...mudancas,
     ...mudarColuna(card, 'desenvolvimento'),
-    ...(limite
+    ...(motivoDoLimite
       ? mudarEstado(card, 'erro', `${motivoDoLimite}: para insistir, use Tentar de novo; para mudar o rumo, comente e arraste para o Orquestrador.`)
       : mudarEstado(card, 'fila')),
   );
@@ -484,7 +485,9 @@ function devolverRecusas(card: Card, recusas: RecusaDoRepositorio[]): void {
         : `- **${r.repo}**: outra mudança entrou na ${r.alvo} nos mesmos arquivos (${r.detalhe.split('\n').slice(0, 6).join(', ')}). A equipe vai juntar as duas e testar de novo.`,
     )
     .join('\n');
-  devolver(card, { autor: 'Sistema', tipo: 'entrega', texto: `**Ainda não publiquei**\n\n${texto}` }, problemas, `O repositório recusou a publicação depois de ${config.equipeRodadas} rodadas`, {
+  card.recusas = (card.recusas ?? 0) + 1;
+  const limite = card.recusas > config.equipeRodadas;
+  devolver(card, { autor: 'Sistema', tipo: 'entrega', texto: `**Ainda não publiquei**\n\n${texto}` }, problemas, limite && `O repositório recusou a publicação ${card.recusas} vezes`, {
     evento: 'card.entrega',
     dados: { entrega: card.entrega },
   });
@@ -521,8 +524,9 @@ export function publicarAprovado(card: Card): void {
     .catch((err: Error) => {
       // O servidor vai cair: quando ele voltar, a publicação recomeça de onde parou.
       if (desligando) return;
-      if (err instanceof RecusaDoRepositorio) {
-        devolverRecusas(card, [err]);
+      const recusas = err instanceof PublicacaoRecusada ? err.recusas : err instanceof RecusaDoRepositorio ? [err] : [];
+      if (recusas.length) {
+        devolverRecusas(card, recusas);
         return;
       }
       console.error(`[equipe] publicação do card #${card.numero}:`, err);
@@ -683,7 +687,10 @@ export function tentarDeNovo(card: Card): void {
   if (!['orquestrador', 'desenvolvimento', 'testes'].includes(card.coluna)) throw new ErroDaEquipe(409, 'arraste o card para o Orquestrador para começar');
   for (const r of Object.values(card.retomadas)) r.reinicios = 0;
   if (card.coluna === 'desenvolvimento') {
-    if (card.rodada > config.equipeRodadas) card.rodada = 1;
+    if (card.rodada > config.equipeRodadas) {
+      card.rodada = 1;
+      delete card.recusas;
+    }
     if (card.subtarefas.every((s) => s.status === 'feita')) salvarCard(card, ...mudarColuna(card, 'testes'));
   }
   salvarCard(card, ...mudarEstado(card, 'fila'));
