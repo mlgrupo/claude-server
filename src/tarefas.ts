@@ -139,6 +139,13 @@ export async function montarMapa(chamar: ChamarHofOS, etiquetasOcultas: string[]
   };
 }
 
+/** Concluídas há pouco, com esta etiqueta: código → desde quando. */
+export async function tarefasProntas(chamar: ChamarHofOS, etiqueta: string, agora = Date.now()): Promise<Map<string, string>> {
+  const atualizadaDesde = new Date(agora - DIAS_DE_ENTREGUES * 86_400_000).toISOString();
+  const prontas = await buscarTodas(chamar, { categoria: 'CONCLUIDO', etiqueta, atualizadaDesde, ordenarPor: 'codigo', ordem: 'asc' }, MAX_PAGINAS_ENTREGUES);
+  return new Map(prontas.map((t) => [t.codigo, t.statusDesde ?? '']));
+}
+
 /** O que está escrito dentro da tarefa, para explicar com contexto. Undefined: não existe ou é restrita. */
 export async function detalharTarefa(chamar: ChamarHofOS, codigo: string, etiquetasOcultas: string[]): Promise<string | undefined> {
   let bruto: Record<string, unknown>;

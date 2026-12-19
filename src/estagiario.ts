@@ -15,6 +15,7 @@ import type { Request, Response } from 'express';
 import { ErroDeAgente } from './agentes.js';
 import { config } from './config.js';
 import { perguntarAoModelo } from './modelo.js';
+import { quadroDoServidor } from './quadro.js';
 import { assinaturaValida, criarSlack, escreverTexto, lerTexto, type ArquivoDoSlack, type Slack } from './slack.js';
 import {
   CODIGO_DE_TAREFA,
@@ -26,7 +27,7 @@ import {
   montarMapa,
   type Mapa,
 } from './tarefas.js';
-import { ACOES, analisarNoCodex, criarTickets, lerNoCodex, quadroPorWebhook, type Acao, type Tickets } from './tickets.js';
+import { ACOES, analisarNoCodex, criarTickets, lerNoCodex, type Acao, type Tickets } from './tickets.js';
 
 // ---------------------------------------------------------------------------
 // O que ele sabe: o mapa, com validade
@@ -102,7 +103,7 @@ COMO FALAR
 - Se nem o título nem os dados deixarem claro o que a tarefa faz, consulte a tarefa por dentro antes de explicar.
 - Troque o termo técnico pelo sentido: deploy ou subir = colocar no ar; commit, branch e merge = não cite, diga só se já está no ar ou não; bug = erro; homologação = teste final; backend, frontend, API, webhook, cache, endpoint e refatorar = não cite.
 - Ao falar de uma tarefa, diga o que é, em que pé está e quem cuida, com o código no fim entre parênteses, por exemplo (HOF-123).
-- Até 8 linhas. Havendo muitas tarefas, diga quantas são, mostre as 5 mais importantes e ofereça mostrar o resto. Se a pessoa pedir mais detalhe, pode alongar.
+- Curto, como mensagem de colega: 1 a 3 linhas. Havendo muitas tarefas, diga quantas são, mostre só as 3 mais importantes (uma linha cada) e ofereça mostrar o resto. Só alongue se a pessoa pedir detalhe.
 - Formatação do Slack: *negrito* com um asterisco só e listas com "• ". Sem tabelas, sem títulos com # e sem links (o sistema coloca o link no código).
 
 O QUE CADA SITUAÇÃO QUER DIZER
@@ -553,7 +554,7 @@ export function iniciarEstagiario(): void {
     return;
   }
   const slack = criarSlack(config.slackBotToken);
-  const { estagiarioKanbanToken: tokenDoKanban, estagiarioKanbanProjeto: projeto, hofosMcpUrl, hofosMcpToken } = config;
+  const { hofosMcpUrl, hofosMcpToken } = config;
   if (config.estagiarioTickets.length || config.estagiarioTime) {
     const aFonte = fonte;
     const quemResponde = estagiario;
@@ -563,13 +564,12 @@ export function iniciarEstagiario(): void {
       mapa: () => aFonte.mapa(),
       analisar: analisarNoCodex,
       ler: lerNoCodex,
-      ...(tokenDoKanban && projeto ? { quadro: quadroPorWebhook(config.estagiarioKanbanUrl, tokenDoKanban, projeto) } : {}),
+      quadro: quadroDoServidor(config.estagiarioKanbanProjeto),
       responsavel: config.estagiarioResponsavel,
       pasta: path.join(config.appDir, 'tickets'),
       perguntar: (p) => quemResponde.avaliar(p),
-      formatar,
+      formatar: (texto) => formatar(texto, new Map()),
     });
-    if (!tokenDoKanban || !projeto) console.warn('[estagiario] tickets só no HofOS: faltam ESTAGIARIO_KANBAN_TOKEN e ESTAGIARIO_KANBAN_PROJETO.');
     tickets.iniciar().catch((err: Error) => console.error('[tickets] não iniciou:', err.message));
   }
   atender = criarAtendimento(slack, estagiario, undefined, tickets);

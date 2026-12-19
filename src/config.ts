@@ -78,10 +78,8 @@ export const config = {
   estagiarioTimeGrupo: env('ESTAGIARIO_TIME_GRUPO') === 'on',
   /** Responsável pelas tasks criadas: "eu" é o dono da HOFOS_MCP_TOKEN; ou um e-mail da equipe da Esteira. */
   estagiarioResponsavel: env('ESTAGIARIO_RESPONSAVEL') ?? 'eu',
-  /** Kanban deste servidor: o token da tela Integrações e o projeto que recebe os cards. */
-  estagiarioKanbanUrl: env('ESTAGIARIO_KANBAN_URL') ?? `http://127.0.0.1:${num('PORT', 3000)}/api/webhooks/kanban`,
-  estagiarioKanbanToken: env('ESTAGIARIO_KANBAN_TOKEN'),
-  estagiarioKanbanProjeto: env('ESTAGIARIO_KANBAN_PROJETO'),
+  /** Projeto do kanban deste servidor que recebe os cards (id ou nome). */
+  estagiarioKanbanProjeto: env('ESTAGIARIO_KANBAN_PROJETO') ?? 'hofos',
   /** Canais (ids) em que ele responde sem precisar ser marcado. */
   estagiarioCanais: lista(env('ESTAGIARIO_CANAIS')),
   /** Resumo em dia útil: "<id do canal>@<HH:MM>", horário de Brasília. Vazio: não posta nada sozinho. */
@@ -127,7 +125,6 @@ export const SERVER_ONLY_SECRETS = [
   'SLACK_BOT_TOKEN',
   'SLACK_SIGNING_SECRET',
   'HOFOS_MCP_TOKEN',
-  'ESTAGIARIO_KANBAN_TOKEN',
 ];
 
 export function agentEnv(): Record<string, string | undefined> {

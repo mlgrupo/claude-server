@@ -6,6 +6,7 @@ const telaDeTickets = (() => {
   const SITUACAO = {
     duvida: 'Com dúvida',
     registrado: 'Registrado',
+    pronto: 'Pronto, já avisei',
     aberto: 'Registrando…',
     desistiu: 'Não consegui registrar',
     respondida: 'Respondida',

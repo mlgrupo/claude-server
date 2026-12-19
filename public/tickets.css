@@ -34,6 +34,6 @@
 .tk-titulo { font-weight: 600; }
 .tk-nota { font-size: .88rem; color: var(--ink-2); }
 .tk-situacao { padding: .05rem .5rem; border-radius: var(--radius-sm); background: var(--sunk); color: var(--ink); font-weight: 600; }
-.tk-registrado { color: var(--teal); }
+.tk-registrado, .tk-pronto { color: var(--teal); }
 .tk-desistiu { background: var(--crimson-wash); color: var(--crimson); }
 @media (max-width: 800px) { .tk-dentro { padding: 16px 16px 40px; } }

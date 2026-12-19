@@ -195,10 +195,12 @@ Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depo
 **Tickets** (canais de `ESTAGIARIO_TICKETS`): ele lê tudo que entra. Pergunta ele responde, conversa ele deixa passar, e cada pedido vira
 
 1. uma task na Esteira do HofOS, com o Estagiário como responsável: título, contexto, objetivo, critério de conclusão, área, prioridade, prazo (só se a pessoa disser), o pedido original, o link da conversa e os anexos;
-2. um card no kanban deste servidor, no Backlog. Nenhum agente começa sozinho: uma pessoa arrasta o card;
-3. uma confirmação na thread, com uma pergunta se faltar algo essencial.
+2. um card no Backlog do kanban deste servidor (projeto de `ESTAGIARIO_KANBAN_PROJETO`, padrão `hofos`), com as imagens anexadas. Nenhum agente começa sozinho: uma pessoa arrasta o card;
+3. uma confirmação curta na thread, com uma pergunta se faltar algo essencial.
 
-O que escreverem na thread e importar para a tarefa vira comentário na task, com autor e anexos (só no HofOS: o webhook do kanban não recebe comentário).
+**Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso ele não manda atualização. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
+
+O que escreverem na thread e importar para a tarefa vira comentário na task e no card, com autor e anexos.
 
 **Dúvidas (tela Tickets, `/#/tickets`):** quando não tem certeza se deve responder, do que responder ou se aquilo é um pedido (opinião, promessa de prazo, reclamação, dinheiro, contrato), ele não responde nem registra. Põe 🤔 na mensagem e ela aparece na tela com o motivo e uma resposta sugerida, para alguém escolher *Responder*, *Registrar como ticket* ou *Não responder*. As últimas 12 decisões servem de exemplo para os próximos casos. A tela também lista tudo que entrou no canal, e dá para registrar o que ele deixou passar. O número no menu são as dúvidas em aberto. API: `GET /api/tickets` e `POST /api/tickets/decidir` com `{"id", "acao": "responder|registrar|ignorar", "resposta"}`.
 
@@ -218,7 +220,7 @@ O que escreverem na thread e importar para a tarefa vira comentário na task, co
 2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace.
 3. No HofOS, crie o usuário do Estagiário (*Plataforma › Produto › Esteira › Configuração › Equipe*) nas áreas HOF, INF, GER e MPP. Com o login dele, em *Configurações › Conectores de IA*, crie uma chave **com permissão de escrita**: é ela que o deixa como responsável. Para usar a chave de outra pessoa, ponha o e-mail dele em `ESTAGIARIO_RESPONSAVEL`.
 4. No Railway, defina `SLACK_BOT_TOKEN` (*OAuth & Permissions*), `SLACK_SIGNING_SECRET` (*Basic Information*), `HOFOS_MCP_TOKEN` e `ESTAGIARIO_TICKETS` (o id do canal).
-5. Para o kanban, `ESTAGIARIO_KANBAN_TOKEN` (tela *Integrações*) e `ESTAGIARIO_KANBAN_PROJETO` (o id do projeto que recebe os cards). Sem eles, os tickets vão só para o HofOS.
+5. Se o projeto do kanban não for o `hofos`, ponha o id dele em `ESTAGIARIO_KANBAN_PROJETO`.
 6. Convide-o nos canais: `/invite @Estagiário`.
 
 **Resumo do dia (opcional):** `ESTAGIARIO_RESUMO=<id do canal>@09:00` posta um resumo simples em dias úteis. Desligado por padrão.
