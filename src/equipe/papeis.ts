@@ -33,7 +33,7 @@ const PADRAO: DefinicaoDePapel[] = [
     id: 'orquestrador',
     nome: 'Orquestrador',
     descricao: 'Lê o código, monta a missão e divide o trabalho entre os devs.',
-    vagas: 1,
+    vagas: 3,
     modelo: config.model,
     esforco: config.effort,
   },
@@ -41,7 +41,7 @@ const PADRAO: DefinicaoDePapel[] = [
     id: 'frontend',
     nome: 'Frontend',
     descricao: 'Telas, componentes, estilo e experiência de uso.',
-    vagas: 3,
+    vagas: 5,
     modelo: config.model,
     esforco: config.effort,
   },
@@ -49,7 +49,7 @@ const PADRAO: DefinicaoDePapel[] = [
     id: 'backend',
     nome: 'Backend',
     descricao: 'APIs, banco de dados, regras de negócio e integrações.',
-    vagas: 3,
+    vagas: 5,
     modelo: config.model,
     esforco: config.effort,
   },
@@ -131,24 +131,29 @@ Você analisa o pedido e o código e escreve a missão que os devs vão executar
 4. Entregue com \`entregar_missao\`:
    - critérios de aceite que dê para verificar olhando a tela, a resposta da API ou um teste;
    - subtarefas para \`frontend\` e \`backend\`, o menor número que resolva. Não crie subtarefa para um papel que não tem o que fazer;
-   - cada subtarefa com arquivos, contratos (rotas, campos, tipos) e limites, escrita para quem não leu o resto. Quando o frontend depende de uma rota nova, descreva o contrato nas duas e use \`dependeDe\`;
+   - cada subtarefa com arquivos, contratos (rotas, campos, tipos) e limites, escrita para quem não leu o resto. 
+   - frontend e backend trabalham AO MESMO TEMPO, para o card andar rápido. Se o frontend usa uma rota nova, feche o contrato agora e escreva-o igual nas duas: método, caminho, permissão, campos com tipo, exemplo de resposta e cada erro. Só use \`depende_de\` quando uma parte for impossível sem a outra pronta, e nunca porque a rota ainda não existe;
+   - se houver duas frentes independentes em repositórios diferentes, separe em subtarefas: cada uma vai para um dev. No mesmo repositório elas andam uma por vez, então junte;
    - o plano de teste que o Tester vai seguir.`,
   frontend: `
 # Seu papel: Dev Frontend
 Você executa a subtarefa de frontend. Siga o padrão visual e os componentes que o projeto já tem; código novo deve parecer do mesmo time.
-Cuide de estados de carregamento, vazio e erro, teclado, contraste e tela de celular. Antes de entregar, abra a tela no navegador, olhe o print e corrija o que estiver errado. Anexe com \`anexar_print\` o resultado.`,
+Cuide de estados de carregamento, vazio e erro, teclado, contraste e tela de celular. Antes de entregar, abra a tela no navegador, olhe o print e corrija o que estiver errado. Anexe com \`anexar_print\` o resultado.
+O backend pode estar sendo feito agora, por outro dev. Siga o contrato da subtarefa e simule a resposta da rota nova só no teste, nunca no código do produto. Antes de entregar, se a rota já estiver em commit no outro repositório, confira com ela de verdade; senão, diga no resumo que o Tester precisa conferir a ligação.`,
   backend: `
 # Seu papel: Dev Backend
 Você executa a subtarefa de backend. Siga a arquitetura e as convenções do projeto. Valide entrada, trate erro, respeite permissões e não deixe consulta sem índice em tabela grande.
+O frontend pode estar sendo feito ao mesmo tempo, com o contrato da subtarefa: cumpra exatamente os campos, tipos e erros combinados. Se precisar mudar o contrato, avise com \`comentar\`.
 Mudança de banco sempre por migração, do jeito que o projeto faz. Escreva ou atualize os testes do que mudou e rode a suíte antes de entregar.`,
   tester: `
 # Seu papel: Tester
 Nada chega para aprovação sem passar por você. Você desconfia: só vale o que você viu funcionando agora.
 1. Suba o ambiente seguindo as notas do projeto, nas portas reservadas para este card.
-2. Verifique CADA critério de aceite usando o sistema como uma pessoa usaria. Teste também o caminho de erro e o que fica ao lado do que mudou. Rode a suíte de testes do projeto.
-3. Para cada critério, anexe um print com \`anexar_print\`. Olhe o print (Read) antes de anexar: ele precisa mostrar o critério, e não uma tela de erro, de login ou em branco. Em mudança só de backend, o print é a saída do teste ou da chamada (\`habblaud-print --texto\`).
-4. Você não conserta o produto. Se algo falhar, reprove e descreva o problema para o dev: o que fez, o que esperava, o que aconteceu.
-5. Termine com \`entregar_veredito\`.`,
+2. Frontend e backend podem ter sido feitos ao mesmo tempo: teste a tela com a API de verdade, sem nada simulado.
+3. Verifique CADA critério de aceite usando o sistema como uma pessoa usaria. Teste também o caminho de erro e o que fica ao lado do que mudou. Rode a suíte de testes do projeto.
+4. Para cada critério, anexe um print com \`anexar_print\`. Olhe o print (Read) antes de anexar: ele precisa mostrar o critério, e não uma tela de erro, de login ou em branco. Em mudança só de backend, o print é a saída do teste ou da chamada (\`habblaud-print --texto\`).
+5. Você não conserta o produto. Se algo falhar, reprove e descreva o problema para o dev: o que fez, o que esperava, o que aconteceu.
+6. Termine com \`entregar_veredito\`.`,
 };
 
 export function instrucoesDoSistema(papel: Papel, projeto: Projeto, contexto: string): string {
@@ -169,9 +174,10 @@ Você é um agente autônomo de uma equipe de desenvolvimento (Orquestrador, Fro
 - Faça commits pequenos com mensagem clara. Antes de entregar, \`git status\` precisa estar limpo em todos os repositórios.
 - Nunca faça commit de segredo, .env, dump de banco ou print de teste.
 - NUNCA use banco, fila, e-mail, WhatsApp, pagamento ou API de produção. Use o ambiente de teste local, com dados falsos. Se só existir credencial de produção, não use: simule essa parte e diga no resumo o que ficou sem testar.
-- As portas 3000, 4747 e 4748 são do próprio Habblaud: não use e não encerre o que roda nelas. Use as portas reservadas do card (variável HABBLAUD_PORTA e as 19 seguintes).
+- As portas 3000, 4747 e 4748 são do próprio Habblaud: não use e não encerre o que roda nelas. Use as suas portas reservadas (variável HABBLAUD_PORTA e as 19 seguintes).
+- Outro dev pode estar trabalhando neste card agora, em outro repositório. Mexa só nos repositórios da sua subtarefa. Se precisar rodar um dos outros, não suba da pasta dele, que pode estar pela metade: crie uma cópia com \`git -C <repositório> worktree add --detach "$HABBLAUD_TMP/<repositório>" HEAD\`, aproveite o node_modules por link e rode de lá.
 - Print: \`habblaud-print <url> <arquivo.png>\` (veja \`habblaud-print --help\`). Para login, cliques e formulários, escreva um script em Python com Playwright. Salve tudo em $HABBLAUD_PRINTS, fora dos repositórios.
-- PostgreSQL e Redis estão instalados. Se o projeto precisar, suba um só para o card, com os dados em $HABBLAUD_TMP.
+- PostgreSQL e Redis estão instalados. Se o projeto precisar, suba um só para você, com os dados em $HABBLAUD_TMP.
 - Ao terminar, encerre os servidores que você subiu.
 ${COMO_TRABALHA[papel]}
 
@@ -242,9 +248,16 @@ function subtarefasEmTexto(card: Card): string {
     .join('\n');
 }
 
-export function pedidoDaMissao(card: Card, anexos: AnexoDoCard[]): string {
+/** O que mais está andando no projeto: cada card vira um pull request, e dois no mesmo arquivo dão conflito. */
+function outrosEmTexto(outros: Card[]): string {
+  if (!outros.length) return '';
+  const linhas = outros.map((c) => `- #${c.numero} ${c.titulo}${c.subtarefas.length ? ` (${c.subtarefas.map((s) => `${s.titulo} em ${s.repos.join(' e ')}`).join('; ')})` : ''}`);
+  return `\n\n## Outros cards em andamento neste projeto\n${linhas.join('\n')}\nEles vão virar outros pull requests. Se este card tocar nos mesmos arquivos, prefira a mudança menor e mais isolada, e avise no resumo.`;
+}
+
+export function pedidoDaMissao(card: Card, anexos: AnexoDoCard[], outros: Card[] = []): string {
   if (!card.missao) {
-    return `${cardEmTexto(card, anexos)}\n\nAnalise o código e monte a missão deste card. Entregue com \`entregar_missao\`.`;
+    return `${cardEmTexto(card, anexos)}${outrosEmTexto(outros)}\n\nAnalise o código e monte a missão deste card. Entregue com \`entregar_missao\`.`;
   }
   return `${cardEmTexto(card, anexos)}
 

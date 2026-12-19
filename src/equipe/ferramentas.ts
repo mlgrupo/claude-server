@@ -110,6 +110,18 @@ export function conferirVeredito(card: Card, projeto: Projeto, r: Extract<Result
   return ruins.length ? `Repositório inexistente: ${ruins.join(', ')}. Válidos: ${projeto.repos.map((x) => x.nome).join(', ')}` : undefined;
 }
 
+/** Frontend esperando backend (ou o contrário) em outro repositório: quase sempre dá para andar junto, com o contrato escrito. */
+export function esperaEvitavel(r: Extract<Resultado, { tipo: 'missao' }>): string | undefined {
+  for (const [i, s] of r.subtarefas.entries()) {
+    const n = s.dependeDe.find((d) => {
+      const antes = r.subtarefas[d - 1];
+      return antes && antes.papel !== s.papel && !antes.repos.some((x) => s.repos.includes(x));
+    });
+    if (n) return `A subtarefa ${i + 1} (${s.papel}) espera a ${n} terminar, e o card demora o dobro. Se é por causa de uma rota ou de um campo novo, escreva o contrato completo nas duas e tire o depende_de: elas andam ao mesmo tempo. Se é mesmo impossível, entregue de novo igual.`;
+  }
+  return undefined;
+}
+
 // ---------------------------------------------------------------------------
 
 const texto = (max: number) => z.string().trim().min(1).max(max);
@@ -168,6 +180,7 @@ export function servidorDoKanban(ctx: Contexto) {
     ),
   ];
 
+  let avisouDaEspera = false;
   const missao = tool(
     'entregar_missao',
     'Entrega a missão do card e passa o trabalho para os devs. Encerra a sua etapa.',
@@ -201,6 +214,11 @@ export function servidorDoKanban(ctx: Contexto) {
         };
         const problema = conferirMissao(ctx.projeto, r) ?? (await faltaCommit(ctx));
         if (problema) return recusa(problema);
+        const espera = avisouDaEspera ? undefined : esperaEvitavel(r);
+        if (espera) {
+          avisouDaEspera = true;
+          return recusa(espera);
+        }
         ctx.resultado = r;
         return ok(ENTREGUE);
       }),

@@ -301,7 +301,7 @@ const equipe = (() => {
       const t = dados.equipe.filter((m) => m.trabalho?.cardId === c.id);
       return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), t.length ? `${t.map((m) => m.nome).join(' e ')}: ${descreverAtividade(t[0].trabalho.atividade)}` : 'Em andamento'));
     }
-    if (c.estado === 'fila') return h('p', { class: 'card-state' }, 'Na fila, esperando um agente livre');
+    if (c.estado === 'fila') return h('p', { class: 'card-state' }, dados.semFolga ? 'Na fila: o servidor está cheio, começa assim que houver memória livre' : 'Na fila, esperando um agente livre');
     if (['orquestrador', 'desenvolvimento', 'testes'].includes(c.coluna)) return h('p', { class: 'card-state' }, 'Parado');
     return null;
   }

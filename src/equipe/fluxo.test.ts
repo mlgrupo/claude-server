@@ -28,7 +28,8 @@ const webhooks = await import('./webhooks.js');
 const memoria = await import('./memoria.js');
 const repos = await import('./repos.js');
 const { initBrain } = await import('../brain.js');
-const { conferirVeredito } = await import('./ferramentas.js');
+const { conferirVeredito, esperaEvitavel } = await import('./ferramentas.js');
+const { portaDaEtapa } = await import('./executor.js');
 type Pedido = Parameters<Parameters<typeof fluxo.usarExecutor>[0]>[0];
 type Card = import('./tipos.js').Card;
 
@@ -226,7 +227,7 @@ test('pergunta não para o card: sem resposta, ele chega na aprovação com a pe
   fluxo.moverCard(card, 'orquestrador');
   await ate(() => card.coluna === 'aprovacao', 'aprovação sem resposta');
   const resumo = fluxo.quadro().cards.find((c) => c.id === card.id)!;
-  assert.deepEqual(resumo.perguntas.map((p) => p.autor), ['Orquestrador']);
+  assert.deepEqual(resumo.perguntas.map((p) => p.autor), ['Orquestrador 1']);
   assert.match(chamadas.at(-1)!.prompt, /ainda sem resposta.*criação ou de fechamento.*seguiu com: a de criação/);
   fluxo.moverCard(card, 'concluido');
   assert.equal(loja.perguntasAbertas(card).length, 0, 'concluir aceita o que foi feito');
@@ -379,6 +380,33 @@ test('etapa sem entrega vira erro com motivo, e o resto do quadro segue', async 
   fluxo.moverCard(bom, 'orquestrador');
   await ate(() => ruim.estado === 'erro' && bom.coluna === 'aprovacao', 'um falha, outro termina');
   assert.match(ruim.motivo ?? '', /sem entregar/);
+});
+
+test('dois cards são planejados ao mesmo tempo, e um sabe do outro', async () => {
+  chamadas.length = 0;
+  const soltar: Array<() => void> = [];
+  roteiro = async (p) => {
+    if (p.ctx.chave === 'missao') await new Promise<void>((r) => soltar.push(r));
+    return caminhoFeliz(p);
+  };
+  const cards = [novoCard('Primeiro da dupla'), novoCard('Segundo da dupla')];
+  for (const c of cards) fluxo.moverCard(c, 'orquestrador');
+  await ate(() => soltar.length === 2, 'dois Orquestradores juntos');
+  assert.deepEqual(chamadas.map((c) => c.membro), ['Orquestrador 1', 'Orquestrador 2']);
+  assert.match(chamadas[1].prompt, /Outros cards em andamento[\s\S]*Primeiro da dupla/);
+  for (const f of soltar) f();
+  await ate(() => cards.every((c) => c.coluna === 'aprovacao'), 'os dois prontos');
+});
+
+test('frontend e backend do mesmo card: andam juntos, sem dividir portas', () => {
+  const sub = (papel: 'frontend' | 'backend', repo: string, dependeDe: number[] = []) => ({ papel, titulo: repo, instrucoes: '', repos: [repo], dependeDe });
+  const missao = (...subtarefas: ReturnType<typeof sub>[]) => ({ tipo: 'missao' as const, resumo: '', analise: '', criterios: ['a'], planoDeTeste: ['b'], subtarefas });
+  assert.match(esperaEvitavel(missao(sub('backend', 'crm-api'), sub('frontend', 'crm-web', [1]))) ?? '', /subtarefa 2 \(frontend\) espera a 1/);
+  assert.equal(esperaEvitavel(missao(sub('backend', 'crm-api'), sub('frontend', 'crm-web'))), undefined);
+  assert.equal(esperaEvitavel(missao(sub('backend', 'crm'), sub('frontend', 'crm', [1]))), undefined, 'mesmo repositório: um por vez');
+  const portas = [1, 2, 74].flatMap((n) => ['missao', 's1', 's2', 's3'].map((chave) => portaDaEtapa(n, chave)));
+  assert.equal(new Set(portas).size, portas.length);
+  assert.ok(portas.every((p) => p >= 20_000 && p + 19 < 32_768 && p % 20 === 0));
 });
 
 test('webhook de entrada cria no Backlog, exige projeto e não duplica', () => {

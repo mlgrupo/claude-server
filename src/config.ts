@@ -59,7 +59,7 @@ export const config = {
 
   // Equipe de desenvolvimento (kanban): Orquestrador, Frontend, Backend e Tester.
   equipeAjustes: env('EQUIPE'),
-  equipeMaxSimultaneos: num('EQUIPE_MAX_SIMULTANEOS', 4),
+  equipeMaxSimultaneos: num('EQUIPE_MAX_SIMULTANEOS', 8),
   equipeLimiteMs: num('EQUIPE_LIMITE_MIN', 90) * 60_000,
   /** Quantas vezes o Tester pode devolver o card para os devs antes de chamar você. */
   equipeRodadas: num('EQUIPE_RODADAS', 3),

@@ -56,9 +56,9 @@ Backlog ──(você arrasta)──► Orquestrador ──► Desenvolvimento �
 
 | Papel | Agentes | O que faz | Skills (`equipe/plugins`) |
 |---|---|---|---|
-| Orquestrador | 1 | lê o código, escreve a missão (critérios de aceite, subtarefas, plano de teste) e divide o trabalho; não edita código | `writing-plans`, `architecture-patterns`, `architecture-decision-records` |
-| Frontend | 3 | telas, componentes, estilo | `frontend-design`, `react-best-practices`, `composition-patterns`, `web-design-guidelines`, `nextjs-app-router-patterns`, `tailwind-design-system` |
-| Backend | 3 | APIs, banco, regras de negócio | `supabase-postgres-best-practices`, `api-design-principles`, `nodejs-backend-patterns`, `auth-implementation-patterns`, `error-handling-patterns`, `sql-optimization-patterns` |
+| Orquestrador | 3 | lê o código, escreve a missão (critérios de aceite, subtarefas, plano de teste) e divide o trabalho; não edita código | `writing-plans`, `architecture-patterns`, `architecture-decision-records` |
+| Frontend | 5 | telas, componentes, estilo | `frontend-design`, `react-best-practices`, `composition-patterns`, `web-design-guidelines`, `nextjs-app-router-patterns`, `tailwind-design-system` |
+| Backend | 5 | APIs, banco, regras de negócio | `supabase-postgres-best-practices`, `api-design-principles`, `nodejs-backend-patterns`, `auth-implementation-patterns`, `error-handling-patterns`, `sql-optimization-patterns` |
 | Tester | 3 | sobe o ambiente, testa cada critério e prova com print | `webapp-testing`, `e2e-testing-patterns`, `wcag-audit-patterns` |
 
 Os devs também têm `test-driven-development` e `receiving-code-review`; devs e Tester, `systematic-debugging` e `verification-before-completion`. Origem, licença e commit de cada skill: [equipe/README.md](equipe/README.md).
@@ -69,7 +69,8 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 - **Responder:** nos comentários do card (ou na thread do ticket), quando quiser. A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
 - **Ajustes:** em *Sua aprovação*, comente o que mudar e arraste de volta para o Orquestrador.
 - **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
-- **Isolamento:** cada card tem a própria pasta (git worktree), branch (`habblaud/<nº>-<título>`) e faixa de portas. Subtarefas em repositórios diferentes andam juntas; no mesmo repositório, uma por vez.
+- **Isolamento:** cada card tem a própria pasta (git worktree), branch (`habblaud/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
+- **Tudo ao mesmo tempo:** vários cards andam juntos, e dentro do card o frontend começa junto com o backend, com o contrato da rota escrito nas duas subtarefas (o Tester confere a ligação de verdade). No mesmo repositório do mesmo card, uma subtarefa por vez. Cada missão nova sabe o que os outros cards estão mexendo.
 - **Entrega:** aprovado nos testes, o servidor publica a branch e abre um pull request por repositório no GitHub. O merge é seu. Precisa de acesso de escrita: `gh auth login` e `gh auth setup-git` no Terminal, ou `GH_TOKEN`.
 - **Deploy no meio:** o que estava rodando volta para a fila e continua a mesma sessão.
 - **Cérebro:** cada projeto tem `brain/projetos/<id>/` com `mapa.md`, `ambiente.md`, `decisoes.md` e `entregas.md`, versionados. Toda tarefa nova lê isso antes de começar, e o chat também enxerga. Você registra decisões na tela do projeto.
@@ -77,7 +78,9 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 
 **Ambiente de teste.** A imagem traz Chromium (Playwright para Python e o comando `habblaud-print`), PostgreSQL e Redis. As variáveis cadastradas no projeto chegam aos agentes como variáveis de ambiente, ficam em arquivo `600`, não voltam pela API e são mascaradas em comentários, logs e webhooks. Cadastre só credenciais **de teste**: os agentes executam sem pedir aprovação.
 
-**Ajustes** (variáveis): `EQUIPE='{"frontend":{"vagas":4,"modelo":"claude-sonnet-5-5","esforco":"medium"}}'`, `EQUIPE_MAX_SIMULTANEOS` (4 agentes trabalhando ao mesmo tempo, no total), `EQUIPE_LIMITE_MIN` (90 por etapa), `EQUIPE_RODADAS` (3). A equipe usa a conta Claude ativa em **Contas**, a mesma do chat.
+**Ajustes** (variáveis): `EQUIPE='{"frontend":{"vagas":6,"modelo":"claude-sonnet-5-5","esforco":"medium"}}'`, `EQUIPE_MAX_SIMULTANEOS` (8 agentes trabalhando ao mesmo tempo, no total), `EQUIPE_LIMITE_MIN` (90 por etapa), `EQUIPE_RODADAS` (3). A equipe usa a conta Claude ativa em **Contas**, a mesma do chat.
+
+**Freios** (`src/limites.ts`): acima de 75% da memória ou dos processos do container, nenhum agente novo começa até alguém terminar. Cada agente e cada pedido do Codex enxerga 6 processadores, porque as ferramentas abrem uma thread por processador e o container aceita 1000. Se a memória acabar, o sistema encerra primeiro os processos da equipe, não o servidor.
 
 ### Webhooks do kanban
 

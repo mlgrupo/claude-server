@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { config } from './config.js';
 import { binarioDe, origemViva } from './contas.js';
+import { comLimites } from './limites.js';
 
 export interface ImagemCodex {
   mime: string;
@@ -276,7 +277,7 @@ export async function executarNoCodex(
     const binario = deps.binario ?? binarioDe('codex');
     if (!binario) throw new Error('binário do Codex não está instalado');
     const args = [...(deps.prefixoArgs ?? []), ...argumentosCodex(arquivos, config.agentesCodexModel)];
-    filho = spawn(binario, args, {
+    filho = spawn(...comLimites(binario, args), {
       cwd,
       env: ambienteMinimoCodex(),
       shell: false,

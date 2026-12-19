@@ -5,13 +5,14 @@
 // um deploy.
 // =============================================================================
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { query, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { registrarLimite } from '../agentes.js';
 import { agentEnv, config } from '../config.js';
+import { comLimites } from '../limites.js';
 import { NEEDS_HUMAN_TOOLS, describeError, previewResult, summarizeTool } from '../runner.js';
 import { servidorDoKanban, type Contexto } from './ferramentas.js';
 import { anotarNaExecucao, mascarar, variaveisDoProjeto, type EventoDaExecucao } from './loja.js';
@@ -36,8 +37,14 @@ export interface FimDaExecucao {
   passos?: number;
 }
 
-/** Faixa de 20 portas de cada card, fora das do Habblaud. */
-export const portaDoCard = (numero: number) => 20_000 + (numero % 600) * 20;
+/**
+ * Faixa de 20 portas, fora das do Habblaud. Cada subtarefa tem a sua (e a sua pasta
+ * temporária): frontend e backend do mesmo card sobem o sistema ao mesmo tempo.
+ */
+export function portaDaEtapa(numero: number, chave: string): number {
+  const sub = Number(/^s(\d+)$/.exec(chave)?.[1] ?? 0);
+  return 20_000 + ((numero % 75) * 8 + (sub ? 1 + ((sub - 1) % 7) : 0)) * 20;
+}
 
 /**
  * Ambiente do agente: o do servidor, sem os segredos dele, sem o que faria o
@@ -47,19 +54,21 @@ export const portaDoCard = (numero: number) => 20_000 + (numero % 600) * 20;
 export function ambienteDoAgente(ctx: Contexto, tmp: string): Record<string, string | undefined> {
   const env = agentEnv();
   for (const k of ['PORT', 'NODE_ENV', 'APP_URL', 'DATA_DIR', 'ESCRITORIO_HOSTS', 'GH_TOKEN', 'GITHUB_TOKEN']) delete env[k];
-  const porta = String(portaDoCard(ctx.card.numero));
+  const porta = String(portaDaEtapa(ctx.card.numero, ctx.chave));
   return {
     ...env,
     ...variaveisDoProjeto(ctx.projeto.id),
     PORT: porta,
     HABBLAUD_PORTA: porta,
     HABBLAUD_CARD: ctx.card.id,
+    HABBLAUD_ETAPA: etapaDe(ctx),
     HABBLAUD_CARD_DIR: ctx.pasta,
     HABBLAUD_TMP: tmp,
     HABBLAUD_PRINTS: path.join(tmp, 'prints'),
   };
 }
 
+const etapaDe = (ctx: Contexto) => `${ctx.card.id}:${ctx.chave}`;
 const MAX_COBRANCAS = 2;
 
 const pastaTemporaria = (cardId: string) => path.join(os.tmpdir(), 'habblaud-equipe', cardId);
@@ -72,7 +81,7 @@ export async function limparTemporarios(cardId: string): Promise<void> {
 export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDaExecucao> {
   const { ctx } = p;
   const papel = papeis.get(ctx.papel)!;
-  const tmp = pastaTemporaria(ctx.card.id);
+  const tmp = path.join(pastaTemporaria(ctx.card.id), ctx.chave);
   await fs.mkdir(path.join(tmp, 'prints'), { recursive: true });
 
   const anotar = (e: Omit<EventoDaExecucao, 'em'>) => {
@@ -114,7 +123,11 @@ export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDa
     disallowedTools: [...NEEDS_HUMAN_TOOLS, ...(ctx.papel === 'orquestrador' ? ['Write', 'Edit', 'NotebookEdit'] : [])],
     abortController: p.abort,
     env: ambienteDoAgente(ctx, tmp),
-    stderr: (d: string) => process.stderr.write(`[equipe ${ctx.autor}] ${d}`),
+    spawnClaudeCodeProcess: ({ command, args, cwd, env, signal }) => {
+      const filho = spawn(...comLimites(command, args, { cede: true }), { cwd, env: env as NodeJS.ProcessEnv, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+      filho.stderr.on('data', (d: Buffer) => process.stderr.write(`[equipe ${ctx.autor}] ${d}`));
+      return filho;
+    },
     ...(p.sessao ? { resume: p.sessao } : {}),
   };
 
@@ -180,7 +193,7 @@ export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDa
   } finally {
     encerrar();
     clearTimeout(relogio);
-    await encerrarProcessosDoCard(ctx.card.id);
+    await encerrarProcessosDaEtapa(etapaDe(ctx));
   }
   if (estourou && !ctx.resultado) return { ok: false, passos, erro: `passou do limite de ${config.equipeLimiteMs / 60_000} min` };
   if (fim.ok && !ctx.resultado) return { ok: false, passos, erro: 'o agente encerrou sem entregar a etapa' };
@@ -189,17 +202,11 @@ export async function executarAgenteDaEquipe(p: PedidoDeExecucao): Promise<FimDa
 
 /**
  * Servidores que o agente deixou rodando (npm run dev, postgres…) levam a marca
- * HABBLAUD_CARD no ambiente. Duas subtarefas do mesmo card podem rodar juntas:
- * quem chama só limpa quando a última termina (ver cardEmUso).
+ * HABBLAUD_ETAPA no ambiente: cada um encerra só os seus, e a memória volta na hora.
  */
-let cardEmUso: (cardId: string) => number = () => 1;
-export function definirCardEmUso(f: (cardId: string) => number): void {
-  cardEmUso = f;
-}
-
-async function encerrarProcessosDoCard(cardId: string): Promise<void> {
-  if (process.platform !== 'linux' || cardEmUso(cardId) > 1) return;
-  const marca = `HABBLAUD_CARD=${cardId}`;
+async function encerrarProcessosDaEtapa(etapa: string): Promise<void> {
+  if (process.platform !== 'linux') return;
+  const marca = `HABBLAUD_ETAPA=${etapa}`;
   const achar = async (): Promise<number[]> => {
     const pids: number[] = [];
     for (const nome of await fs.readdir('/proc')) {

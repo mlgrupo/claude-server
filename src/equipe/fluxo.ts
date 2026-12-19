@@ -16,7 +16,8 @@ import crypto from 'node:crypto';
 import { painelDosAgentes } from '../agentes.js';
 import { config } from '../config.js';
 import { claudeLogado } from '../contas.js';
-import { definirCardEmUso, executarAgenteDaEquipe, limparTemporarios, printDisponivel, type FimDaExecucao } from './executor.js';
+import { cabeMaisUm } from '../limites.js';
+import { executarAgenteDaEquipe, limparTemporarios, printDisponivel, type FimDaExecucao } from './executor.js';
 import type { Contexto, Resultado } from './ferramentas.js';
 import {
   apagarCard,
@@ -68,6 +69,8 @@ import {
 import { iniciarWebhooks, pararWebhooks } from './webhooks.js';
 
 const MAX_REINICIOS = 3;
+/** Tempo para um agente novo ocupar a memória que vai usar. */
+const AQUECENDO_MS = 3 * 60_000;
 const SIGA_SEM_ESPERAR =
   'A pessoa pediu para a equipe não parar esperando resposta: ela responde a sua pergunta nos comentários quando puder. Siga agora, conforme as suas instruções sobre perguntas, e diga com `comentar` qual opção você escolheu.';
 
@@ -155,7 +158,11 @@ function membroLivre(papel: Papel): Membro | undefined {
 /** No Mac (desenvolvimento local) o login fica no Keychain, que a tela Contas não lê. */
 const claudePronto = () => claudeLogado() || process.platform === 'darwin';
 
+/** Há trabalho pronto e gente livre, mas a máquina está cheia. */
+let semFolga = false;
+
 export function despachar(): void {
+  semFolga = false;
   if (!ligada || desligando || !claudePronto()) return;
   const peso = (c: Card) => PRIORIDADES.indexOf(c.prioridade);
   const naVez = listarCards()
@@ -166,6 +173,12 @@ export function despachar(): void {
       if (andamento.size >= config.equipeMaxSimultaneos) return;
       const membro = membroLivre(t.papel);
       if (!membro) continue;
+      // Um sempre anda; os próximos, só com folga. Quem espera entra quando alguém terminar (ou na próxima volta do relógio).
+      const recentes = [...andamento.values()].filter((a) => Date.now() - Date.parse(a.desde) < AQUECENDO_MS).length;
+      if (andamento.size && !cabeMaisUm(recentes)) {
+        semFolga = true;
+        return;
+      }
       comecar(card, t, membro);
     }
   }
@@ -313,7 +326,10 @@ function anexosDoCard(card: Card): AnexoDoCard[] {
 function pedidoDaEtapa(card: Card, projeto: Projeto, t: Trabalho): string {
   const anexos = anexosDoCard(card);
   if (t.chave === 'ambiente') return pedidoDoAmbiente(card, projeto, nomesDasVariaveis(projeto.id));
-  if (t.chave === 'missao') return pedidoDaMissao(card, anexos);
+  if (t.chave === 'missao') {
+    const outros = listarCards().filter((c) => c !== card && c.projetoId === card.projetoId && c.tipo === 'tarefa' && !['backlog', 'concluido'].includes(c.coluna));
+    return pedidoDaMissao(card, anexos, outros);
+  }
   if (t.chave === 'teste') return pedidoDoTeste(card, anexos);
   return pedidoDaSubtarefa(card, t.sub!, anexos);
 }
@@ -689,6 +705,7 @@ export function quadro() {
     claude: claudePronto(),
     uso: painelDosAgentes().assinatura,
     maxSimultaneos: config.equipeMaxSimultaneos,
+    semFolga,
     projetos: listarProjetos().map((p) => ({ ...p, variaveis: nomesDasVariaveis(p.id) })),
     cards: visiveis.map(resumoDoCard).sort((a, b) => a.ordem - b.ordem),
     concluidosOcultos: Math.max(0, concluidos.length - MAX_CONCLUIDOS),
@@ -710,7 +727,6 @@ export function quadro() {
 
 export async function iniciarEquipe(): Promise<void> {
   desligando = false;
-  definirCardEmUso((id) => doCard(id).length);
   await iniciarLoja();
   await iniciarWebhooks();
   if (executar === executarAgenteDaEquipe && !printDisponivel()) {
