@@ -80,8 +80,10 @@ Os devs também têm `test-driven-development` e `receiving-code-review`; devs e
 
 - **Projetos:** todo card pertence a um projeto (tela **Projetos**), com um ou mais repositórios. Ao cadastrar, a equipe abre um card que clona tudo, mapeia o código, sobe o ambiente de teste e tira prints. Só depois disso o projeto aceita tarefas.
 - **Você decide quando começa:** card novo, do painel ou de webhook, nasce no Backlog. Nada roda até alguém arrastar para o Orquestrador.
-- **Perguntas não param o trabalho:** quando falta uma decisão, o agente pergunta no card, diz com o que vai seguir e continua. Se a escolha envolver acesso a dados, dinheiro, cliente ou algo difícil de desfazer, ele segue com a opção mais restrita. A pergunta aparece no card, no menu, no Escritório e, se o card veio de um ticket, na thread do Slack.
-- **Responder:** nos comentários do card (ou na thread do ticket), quando quiser. A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
+- **Dois tipos de pergunta, sempre com opções em botão:**
+  - *Técnica* (como fazer, qual padrão): fica no kanban, para o time. O agente diz com o que vai seguir e continua, sem parar. Se a escolha envolver acesso a dados, dinheiro, cliente ou algo difícil de desfazer, ele segue com a opção mais restrita.
+  - *Sobre o pedido* (o Orquestrador não tem certeza do que a pessoa quer): o card para em *Esperando resposta* e a pergunta vai para quem pediu. Se o card veio de um ticket, ela vai para a thread do Slack, marcando a pessoa, com as opções em botão. Quando a resposta chega, o Orquestrador continua da mesma conversa. *Seguir sem a resposta* faz ele escolher sozinho.
+- **Responder:** clique numa opção ou escreva nos comentários do card (ou na thread do ticket). A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta técnica sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
 - **Ajustes:** em *Sua aprovação*, comente o que mudar e arraste de volta para o Orquestrador.
 - **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
 - **Isolamento:** cada card tem a própria pasta (git worktree), branch (`os-devs/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
@@ -211,7 +213,15 @@ curl -X POST https://claude-server-production-bf2fccdc.up.railway.app/api/v1/age
 
 ## Estagiário (Slack)
 
-Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depois explica as tarefas para qualquer pessoa, sem termos técnicos.
+Um agente no Slack. A equipe abre os tickets pelo formulário ou num canal, ele registra tudo, acompanha até ficar pronto e conversa com qualquer pessoa sobre as tarefas e sobre como o HofOS funciona, sem termos técnicos.
+
+**Formulário de ticket:** `/ticket` em qualquer conversa, o atalho *Abrir ticket* (o raio do Slack) ou o botão na aba Início do Estagiário abrem uma janela com *Projeto* (os projetos do kanban), *Solicitação*, *Descrição* e *Prints*. Ao enviar:
+
+- ele posta o pedido no canal de tickets (o primeiro de `ESTAGIARIO_TICKETS`), marcando quem abriu, e sobe os prints na conversa;
+- registra a task no HofOS e o card no kanban do projeto escolhido, como qualquer ticket;
+- a mensagem do pedido mostra em que pé ele está e muda sozinha: *Na fila*, *Em análise*, *Esperando sua resposta*, *Em desenvolvimento*, *Em teste*, *Em revisão final* e *Pronto*;
+- no fim, marca quem pediu, conta o que mudou e manda os prints do teste final (até 6);
+- a aba Início do Estagiário lista os tickets de cada pessoa e a situação de cada um.
 
 **Tickets** (canais de `ESTAGIARIO_TICKETS`): ele lê tudo que entra. Pergunta ele responde, conversa ele deixa passar, e cada pedido vira
 
@@ -223,7 +233,12 @@ Um agente no Slack. A equipe abre os tickets num canal, ele registra tudo e depo
 
 O que escreverem na thread e importar para a tarefa vira comentário na task e no card, com autor e anexos.
 
-**Dúvidas (tela Tickets, `/#/tickets`):** quando não tem certeza se deve responder, do que responder ou se aquilo é um pedido (opinião, promessa de prazo, reclamação, dinheiro, contrato), ele não responde nem registra. Põe 🤔 na mensagem e ela aparece na tela com o motivo e uma resposta sugerida, para alguém escolher *Responder*, *Registrar como ticket* ou *Não responder*. As últimas 12 decisões servem de exemplo para os próximos casos. A tela também lista tudo que entrou no canal, e dá para registrar o que ele deixou passar. O número no menu são as dúvidas em aberto. API: `GET /api/tickets` e `POST /api/tickets/decidir` com `{"id", "acao": "responder|registrar|ignorar", "resposta"}`.
+**Dúvidas:** ele não chuta. Separa dois casos:
+
+- *Não entendeu o que a pessoa quer* (é um pedido ou só um comentário?): pergunta a ela na conversa, marcando a pessoa, com os botões *É um pedido, pode registrar*, *Era só uma dúvida* e *Não precisa de nada*. Se ela responder por escrito, ele relê tudo com a resposta.
+- *Depende do time* (opinião, promessa de prazo, reclamação, dinheiro, contrato, algo que ele não sabe): avisa que vai confirmar com o time, põe 🤔 na mensagem e ela aparece na tela Tickets (`/#/tickets`) com o motivo e uma resposta sugerida, para alguém escolher *Responder*, *Registrar como ticket* ou *Não responder*.
+
+As últimas 12 decisões da tela servem de exemplo para os próximos casos. A tela também lista tudo que entrou no canal, e dá para registrar o que ele deixou passar. O número no menu são as dúvidas em aberto. API: `GET /api/tickets` e `POST /api/tickets/decidir` com `{"id", "acao": "responder|registrar|ignorar", "resposta"}`.
 
 **Marcar alguém do time também abre ticket:** com `ESTAGIARIO_TIME=developers`, quando alguém marca uma pessoa do grupo `@developers` em qualquer canal em que o Estagiário esteja, ele lê a mensagem e a conversa da thread. Se for um pedido, registra igual ao canal de tickets, dizendo quem foi marcado; se for só conversa, fica em silêncio. Ele só enxerga os canais para os quais foi convidado. Marcar o grupo inteiro fica com a integração do HofOS, que já cria essas tasks; para passar isso a ele, desligue a do HofOS e use `ESTAGIARIO_TIME_GRUPO=on`.
 
@@ -231,14 +246,14 @@ O que escreverem na thread e importar para a tarefa vira comentário na task e n
 - **Anexos:** o HofOS não recebe arquivo pelo MCP. As cópias ficam em `/data/app/anexos` e abrem por um link impossível de adivinhar, **sem login**: quem tiver o link vê o arquivo.
 - **Não use `@developers` nesse canal:** a integração do próprio HofOS também criaria uma task.
 
-**Perguntas:** ele responde no privado, quando é marcado num canal e, depois disso, na mesma thread (até o próximo deploy). Nos canais de `ESTAGIARIO_CANAIS` lê tudo e responde só o que for para ele. Conhece as tarefas abertas e as entregues nos últimos 7 dias, relidas quando a última leitura passa de 10 minutos. Citar um código (HOF-123) abre a tarefa por dentro, mesmo antiga.
+**Conversa:** ele responde no privado, quando é marcado num canal e, depois disso, na mesma thread (até o próximo deploy). Nos canais de `ESTAGIARIO_CANAIS` lê tudo e responde só o que for para ele. Lê a conversa antes de responder, pergunta de volta quando a mensagem dá para entender de dois jeitos e ajuda com o que for de trabalho: o andamento das tarefas, como uma tela do HofOS funciona, o que um termo quer dizer, como pedir algo ao time. Conhece as tarefas abertas e as entregues nos últimos 7 dias, relidas quando a última leitura passa de 10 minutos; citar um código (HOF-123) abre a tarefa por dentro, mesmo antiga. Para explicar o sistema, consulta as notas dos cofres do Obsidian dos projetos (os mesmos do Cérebro), menos as que falam de segurança, acessos e senhas.
 
 **Limites:** não muda nem conclui tarefa, não marca ninguém e não atende convidados, gente de fora nem canais compartilhados com outra empresa. Tarefas com as etiquetas de `ESTAGIARIO_ETIQUETAS_OCULTAS` (padrão `seguranca`) não entram nas respostas. Como a empresa inteira escreve para ele, ele não usa o agente do chat, que executa comandos: o Codex isolado só escreve o texto, e o servidor faz as chamadas (no HofOS, só buscar, ver, criar e comentar).
 
 **Para ligar:**
 
 1. Faça o deploy. O Slack confere o endereço ao criar o app, e ele já responde sem nenhuma variável.
-2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace.
+2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace. Num app que já existe, cole o manifesto em *App Manifest*, salve e clique em *Reinstall to Workspace*: o formulário precisa das permissões `commands` e `files:write`.
 3. No HofOS, crie o usuário do Estagiário (*Plataforma › Produto › Esteira › Configuração › Equipe*) nas áreas HOF, INF, GER e MPP. Com o login dele, em *Configurações › Conectores de IA*, crie uma chave **com permissão de escrita**: é ela que o deixa como responsável. Para usar a chave de outra pessoa, ponha o e-mail dele em `ESTAGIARIO_RESPONSAVEL`.
 4. No Railway, defina `SLACK_BOT_TOKEN` (*OAuth & Permissions*), `SLACK_SIGNING_SECRET` (*Basic Information*), `HOFOS_MCP_TOKEN` e `ESTAGIARIO_TICKETS` (o id do canal).
 5. Se o projeto do kanban não for o `hofos`, ponha o id dele em `ESTAGIARIO_KANBAN_PROJETO`.

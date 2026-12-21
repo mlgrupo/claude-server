@@ -76,6 +76,8 @@ import { iniciarWebhooks, pararWebhooks } from './webhooks.js';
 const MAX_REINICIOS = 3;
 /** Tempo para um agente novo ocupar a memória que vai usar. */
 const AQUECENDO_MS = 3 * 60_000;
+const SIGA_SEM_RESPOSTA =
+  'Quem pediu preferiu não responder agora e pediu para a equipe seguir. Escolha a resposta mais provável pelo que está no card (a sua recomendação, se ela for segura), diga no resumo da missão qual foi e entregue a missão.';
 const SIGA_SEM_ESPERAR =
   'A pessoa pediu para a equipe não parar esperando resposta: ela responde a sua pergunta nos comentários quando puder. Siga agora, conforme as suas instruções sobre perguntas, e diga com `comentar` qual opção você escolheu.';
 
@@ -308,6 +310,13 @@ async function trabalhar(card: Card, t: Trabalho, item: EmAndamento): Promise<vo
   if (item.interrompido) {
     encerrar(item.interrompido === 'desligando' ? 'interrompida' : item.interrompido, undefined, fim.passos);
     salvarCard(card);
+    return;
+  }
+  // Perguntou a quem pediu e parou: a sessão fica guardada para continuar com a resposta.
+  const esperando = !ctx.resultado && (ctx.esperando || perguntasAbertas(card).some((p) => p.para === 'solicitante' && p.chave === t.chave));
+  if (esperando) {
+    encerrar('pergunta', 'Perguntou a quem pediu e espera a resposta.', fim.passos);
+    salvarCard(card, ...mudarEstado(card, 'esperando', 'Esperando a resposta de quem pediu para continuar.'));
     return;
   }
   if (ctx.resultado) {
@@ -677,7 +686,7 @@ async function concluir(card: Card): Promise<void> {
 
 export function pararCard(card: Card): void {
   if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'a publicação não para no meio. Espere terminar');
-  if (card.estado !== 'fila' && card.estado !== 'rodando') throw new ErroDaEquipe(409, 'este card não está em andamento');
+  if (card.estado !== 'fila' && card.estado !== 'rodando' && card.estado !== 'esperando') throw new ErroDaEquipe(409, 'este card não está em andamento');
   interromper(card);
   if (card.tipo === 'ambiente') definirAmbiente(card.projetoId, 'erro', 'preparação parada por você');
   comentar(card, { autor: 'Você', tipo: 'sistema', texto: 'Parou o trabalho neste card.' }, ...mudarEstado(card, 'parado'));
@@ -702,12 +711,14 @@ export function tentarDeNovo(card: Card): void {
 /**
  * Comentário de uma pessoa. Com pergunta em aberto, é a resposta dela.
  * `confirma`: ela só aceitou o que a equipe já está fazendo, então ninguém precisa parar.
+ * `pergunta`: escolheu uma opção daquela pergunta, e só ela fica respondida.
  */
-export function comentarComoPessoa(card: Card, texto: string, prints: Print[], { autor = 'Você', confirma = false } = {}): void {
+export function comentarComoPessoa(card: Card, texto: string, prints: Print[], { autor = 'Você', confirma = false, pergunta }: { autor?: string; confirma?: boolean; pergunta?: string } = {}): void {
   if (!texto.trim() && !prints.length) throw new ErroDaEquipe(400, 'escreva algo ou anexe uma imagem');
-  const perguntas = perguntasAbertas(card);
+  const perguntas = perguntasAbertas(card).filter((p) => !pergunta || p.id === pergunta);
   for (const p of perguntas) delete p.aberta;
   comentar(card, { autor, tipo: perguntas.length ? 'resposta' : 'comentario', texto: texto.trim(), prints });
+  if (confirma && card.estado === 'esperando') return seguirSemResposta(card);
   if (!perguntas.length || confirma) return;
   if (publicacoes.has(card.id)) {
     comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: 'A resposta chegou durante a publicação, que segue. Se ela muda algo, arraste o card para o Orquestrador depois.' });
@@ -737,7 +748,18 @@ function encaminharResposta(card: Card, perguntas: Comentario[], recado: string)
   } else if (andando && chaves.length) {
     interromper(card, 'resposta', chaves);
     salvarCard(card, ...mudarEstado(card, card.coluna === 'desenvolvimento' ? estadoDoDesenvolvimento(card) : 'fila'));
+  } else if (card.estado === 'esperando') {
+    // A resposta que faltava chegou: a etapa continua da mesma conversa.
+    salvarCard(card, ...mudarEstado(card, 'fila'));
   } else salvarCard(card);
+}
+
+/** Quem pediu mandou seguir sem responder: o Orquestrador escolhe e conta qual foi. */
+function seguirSemResposta(card: Card): void {
+  const r = card.retomadas.missao;
+  if (r?.sessao) r.recado = [r.recado, SIGA_SEM_RESPOSTA].filter(Boolean).join('\n\n');
+  salvarCard(card, ...mudarEstado(card, 'fila'));
+  despachar();
 }
 
 export async function removerCard(card: Card): Promise<void> {
@@ -806,7 +828,7 @@ function resumoDoCard(c: Card) {
     prioridade: c.prioridade,
     coluna: c.coluna,
     estado: c.estado,
-    perguntas: perguntasAbertas(c).map((p) => ({ id: p.id, autor: p.autor })),
+    perguntas: perguntasAbertas(c).map((p) => ({ id: p.id, autor: p.autor, ...(p.para ? { para: p.para } : {}) })),
     motivo: c.motivo?.slice(0, 240),
     ordem: c.ordem,
     origem: c.origem,

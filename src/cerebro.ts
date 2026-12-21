@@ -298,3 +298,78 @@ export async function cofresParaOPrompt(): Promise<string> {
 Cada projeto abaixo tem um cofre do Obsidian com decisões, arquitetura, incidentes e passo a passo, escrito pelo time. Antes de responder ou mexer em algo do projeto, procure nele com Grep e leia as notas do assunto. [[Nome]] é o arquivo "Nome.md", em qualquer pasta. Não edite estas pastas: elas são cópias do GitHub.
 ${linhas.join('\n')}`;
 }
+
+// ---------------------------------------------------------------------------
+// Busca: o Estagiário consulta os cofres antes de responder no Slack
+// ---------------------------------------------------------------------------
+
+/** Notas que não saem para a empresa inteira: segurança, acessos, rascunhos e modelos. */
+const RESERVADA = /segur|secur|secret|segredo|credenc|senha|password|token|acesso|_rules|templates?\/|inbox\//i;
+const PALAVRAS_VAZIAS = new Set(
+  'para pela pelo pelas pelos como quando onde qual quais quem porque sobre entre esse essa esses essas este esta estes estas isso isto aquilo voce voces tenho temos fazer feito ainda mais menos muito muita muitos muitas tudo todo toda todos todas cada mesmo mesma depois antes agora hoje ontem amanha preciso precisa queria quero gostaria sabe saber pode podem consegue conseguir oque estagiario'.split(' '),
+);
+const normalizar = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+interface Indexada {
+  nota: Lida;
+  titulo: string;
+  corpo: string;
+}
+const indices = new Map<string, { versao: string; itens: Indexada[] }>();
+
+async function indiceDe(f: Fonte): Promise<Indexada[]> {
+  const versao = await versaoDe(f.pasta);
+  const antes = indices.get(f.pasta);
+  if (antes?.versao === versao) return antes.itens;
+  const itens: Indexada[] = [];
+  for (const nota of await notasDe(f)) {
+    if (RESERVADA.test(nota.caminho)) continue;
+    const texto = await fs.readFile(nota.arquivo, 'utf8').catch(() => '');
+    itens.push({ nota, titulo: normalizar(nota.titulo), corpo: texto.replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---\n/, '') });
+  }
+  indices.set(f.pasta, { versao, itens });
+  return itens;
+}
+
+/** Os termos que valem a busca: palavras de 4 letras ou mais, sem as vazias. */
+export function termosDaBusca(texto: string): string[] {
+  const palavras = normalizar(texto).match(/[a-z0-9]{4,}/g) ?? [];
+  return [...new Set(palavras.filter((p) => !PALAVRAS_VAZIAS.has(p)))].slice(0, 12);
+}
+
+/** O trecho da nota em volta da primeira menção, para caber no pedido ao modelo. */
+function trecho(corpo: string, termos: string[], max: number): string {
+  if (corpo.length <= max) return corpo.trim();
+  const baixo = normalizar(corpo);
+  const primeiro = Math.min(...termos.map((t) => baixo.indexOf(t)).filter((i) => i >= 0), corpo.length);
+  const inicio = primeiro > max / 2 ? corpo.lastIndexOf('\n', primeiro - max / 4) + 1 : 0;
+  return `${inicio > 0 ? '…' : ''}${corpo.slice(inicio, inicio + max).trim()}…`;
+}
+
+/**
+ * As notas dos cofres dos projetos que mais falam do assunto. Fica de fora o que
+ * trata de segurança e acessos: quem pergunta pode ser qualquer pessoa da empresa.
+ */
+export async function buscarNoCerebro(texto: string, max = 4, tamanho = 1_800): Promise<Array<{ titulo: string; caminho: string; trecho: string }>> {
+  const termos = termosDaBusca(texto);
+  if (!termos.length) return [];
+  const itens = (await Promise.all(cofres().map((c) => indiceDe(c).catch(() => [])))).flat();
+  const pontos = itens.map((i) => {
+    let p = 0;
+    let achados = 0;
+    const corpo = normalizar(i.corpo);
+    for (const t of termos) {
+      const noTitulo = i.titulo.includes(t);
+      const vezes = Math.min(corpo.split(t).length - 1, 5);
+      if (noTitulo || vezes) achados++;
+      p += (noTitulo ? 5 : 0) + vezes;
+    }
+    // Uma palavra só, repetida, não basta quando a pergunta tem várias.
+    return { i, p: achados >= Math.min(2, termos.length) ? p * achados : 0 };
+  });
+  return pontos
+    .filter((x) => x.p > 0)
+    .sort((a, b) => b.p - a.p)
+    .slice(0, max)
+    .map(({ i }) => ({ titulo: i.nota.titulo, caminho: i.nota.caminho, trecho: trecho(i.corpo, termos, tamanho) }));
+}

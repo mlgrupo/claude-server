@@ -29,19 +29,30 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
     Object.assign(config, antes);
     await fs.rm(pasta, { recursive: true, force: true });
   });
-  const falas: Array<{ texto: string; thread?: string }> = [];
+  const falas: Array<{ texto: string; thread?: string; blocos?: Array<Record<string, any>>; canal?: string }> = [];
+  const atualizadas: Array<{ ts: string; texto: string; blocos?: Array<Record<string, any>> }> = [];
+  const enviados: Array<{ thread?: string; nomes: string[]; comentario?: string }> = [];
   const reacoes: string[] = [];
   const hofos: Array<{ f: string; a: Record<string, unknown> }> = [];
   const cards: Array<Record<string, unknown>> = [];
   const noCard: Array<{ autor: string; texto: string; imagens: unknown[] }> = [];
   const avisos: Parameters<DependenciasDosTickets['redigir']>[0][] = [];
-  const kanban = { concluido: false as boolean | undefined, perguntas: [] as ReturnType<Quadro['perguntas']> };
+  const kanban = {
+    concluido: false as boolean | undefined,
+    perguntas: [] as ReturnType<Quadro['perguntas']>,
+    situacao: { coluna: 'backlog', estado: 'parado' } as ReturnType<Quadro['situacao']>,
+    prints: [] as Array<{ nome: string; conteudo: Buffer }>,
+  };
   const slack: Slack = {
     identidade: async () => ({ usuario: 'UBOT', time: 'T1' }),
     perfil: async (id) => ({ id, nome: id === 'UBOT' ? 'Estagiário' : 'Leidi Costa', daEquipe: id !== 'UFORA' }),
     grupo: async () => ({ id: 'SDEV', pessoas: ['UDEV', 'UDEV2'] }),
     contexto: async () => [],
-    responder: async (_c, texto, thread) => void falas.push({ texto, thread }),
+    responder: async (canal, texto, thread, blocos) => (falas.push({ texto, thread, ...(blocos ? { blocos, canal } : {}) }), `8${falas.length}.0`),
+    atualizar: async (_c, ts, texto, blocos) => void atualizadas.push({ ts, texto, blocos }),
+    abrirJanela: async () => undefined,
+    publicarInicio: async () => undefined,
+    enviarArquivos: async (_c, thread, arquivos, comentario) => void enviados.push({ thread, nomes: arquivos.map((a) => a.nome), comentario }),
     reagir: async (_c, ts, ligar, emoji = 'eyes') => void reacoes.push(`${ligar ? '+' : '-'}${emoji}:${ts}`),
     link: async () => 'https://slack.exemplo/p1',
     baixar: async () => PNG,
@@ -57,6 +68,8 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
     perguntas: () => kanban.perguntas,
     concluido: () => kanban.concluido,
     entregue: () => 'A agenda voltou a abrir no celular e no computador.',
+    situacao: () => kanban.situacao,
+    prints: async () => kanban.prints,
   };
   const deps: DependenciasDosTickets = {
     slack, hofos: (usar) => usar(chamar), mapa: async () => ({ atualizadoEm: 0, abertas: [], entregues: [] }), analisar: async () => FICHA, quadro,
@@ -65,7 +78,7 @@ async function montar(t: TestContext, extra: Partial<DependenciasDosTickets> = {
     redigir: async (a) => (avisos.push(a), a.assunto === 'pronto' ? `A agenda voltou a abrir — pode testar.\n\nAviso ${avisos.length}.` : 'A equipe quer saber quem pode representar. Ninguém parou.'),
     formatar: (s) => escreverTexto(s, new Map(), CODIGO_DE_TAREFA), ...extra,
   };
-  return { deps, slack, chamar, quadro, falas, reacoes, hofos, cards, noCard, kanban, pasta, avisos };
+  return { deps, slack, chamar, quadro, falas, reacoes, hofos, cards, noCard, kanban, pasta, avisos, atualizadas, enviados };
 }
 
 const criadas = (h: Array<{ f: string }>) => h.filter((x) => x.f === 'criar_task_na_esteira').length;
@@ -311,20 +324,101 @@ test('canal de tickets: registra uma vez só, responde pergunta, deixa passar co
   assert.deepEqual(tickets.lista().map((l) => l.situacao), ['registrado', 'registrado', 'ignorada', 'respondida', 'registrado']);
 });
 
-test('pergunta da equipe vai para a thread uma vez só, e continua marcada depois de um reinício', async (t) => {
+test('pergunta para quem pediu vai para a thread uma vez só, marcando a pessoa, com botões', async (t) => {
   const m = await montar(t, { redigir: async () => { throw new Error('sem assinatura'); } });
   const tickets = criarTickets(m.deps);
-  await tickets.abrir(mensagem);
+  await tickets.abrir({ ...mensagem, usuario: 'ULEIDI' });
   m.falas.length = 0;
-  m.kanban.perguntas = [{ id: 'p1', texto: `**Quem** pode representar? ${'x'.repeat(4_000)}`, seguiuCom: 'só quem já tem acesso' }];
+  m.kanban.perguntas = [{ id: 'p1', texto: `**Quem** pode representar? ${'x'.repeat(4_000)}`, opcoes: ['Só a gerente', 'Toda a recepção'] }];
   await tickets.retomar();
   await tickets.retomar();
   assert.equal(m.falas.length, 1);
-  assert.equal(m.falas[0].thread, mensagem.ts);
-  assert.match(m.falas[0].texto, /\*Quem\* pode representar\?[\s\S]*seguimos com: só quem já tem acesso[\s\S]*Responde aqui/, 'pergunta longa não corta o fim');
+  const [fala] = m.falas;
+  assert.equal(fala.thread, mensagem.ts);
+  assert.match(fala.texto, /^<@ULEIDI> O time precisa de uma resposta sua[\s\S]*\*Quem\* pode representar\?/);
+  assert.ok(fala.texto.length < 3_000, 'pergunta longa é cortada');
+  const botoes = fala.blocos?.find((b) => b.type === 'actions');
+  assert.deepEqual(botoes?.elements.map((e: any) => [e.text.text, JSON.parse(e.value)]), [
+    ['Só a gerente', { t: `CTIC:${mensagem.ts}`, p: 'p1', i: 0 }],
+    ['Toda a recepção', { t: `CTIC:${mensagem.ts}`, p: 'p1', i: 1 }],
+  ]);
   await criarTickets(m.deps).iniciar();
   await new Promise((ok) => setTimeout(ok, 30));
+  assert.equal(m.falas.length, 1, 'continua marcada depois de um reinício');
+
+  // O clique vale como resposta: vai para o card e para a task, e o botão vira a escolha.
+  await tickets.escolher(`CTIC:${mensagem.ts}`, 'p1', 1, 'Leidi Costa');
+  assert.deepEqual(m.noCard.at(-1), { autor: 'Leidi Costa', texto: 'Toda a recepção', imagens: [], pergunta: 'p1' });
+  assert.match(String(m.hofos.at(-1)?.a.texto), /Leidi Costa\*\* respondeu no Slack[\s\S]*Resposta:\*\* Toda a recepção/);
+  assert.equal(m.atualizadas.at(-1)?.ts, '81.0');
+  assert.match(JSON.stringify(m.atualizadas.at(-1)?.blocos), /Leidi Costa escolheu: \*Toda a recepção\*/);
+  // Respondida, o segundo clique não faz nada.
+  m.kanban.perguntas = [];
+  await tickets.escolher(`CTIC:${mensagem.ts}`, 'p1', 0, 'Eros');
+  assert.equal(m.noCard.length, 1);
+});
+
+test('não entendeu o que a pessoa quer: pergunta a ela com botões, e segue pelo que ela escolher', async (t) => {
+  const vezes = { analise: 0 };
+  const m = await montar(t, {
+    analisar: async (x) => {
+      vezes.analise++;
+      if (x.conversa?.some((c) => c.includes('Estagiário:'))) return FICHA;
+      return { ...FICHA, tipo: 'duvida', duvidaPara: 'solicitante', pergunta: 'Você quer que eu abra um pedido para mudar a cor da agenda?', motivo: 'Pode ser só uma ideia.' };
+    },
+  });
+  const tickets = criarTickets(m.deps);
+  await tickets.abrir({ ...mensagem, ts: '6.1', usuario: 'ULEIDI', texto: 'a agenda podia ser azul', arquivos: [] });
+  assert.equal(criadas(m.hofos), 0, 'não registra antes de saber');
   assert.equal(m.falas.length, 1);
+  assert.match(m.falas[0].texto, /^<@ULEIDI> Você quer que eu abra um pedido/);
+  assert.deepEqual(m.falas[0].blocos?.find((b) => b.type === 'actions')?.elements.map((e: any) => JSON.parse(e.value).a), ['registrar', 'responder', 'ignorar']);
+  assert.match(tickets.lista()[0].duvida?.motivo ?? '', /Perguntei a Leidi Costa/);
+
+  await tickets.intencao('CTIC:6.1', 'registrar', 'Leidi Costa');
+  for (let i = 0; i < 200 && tickets.estado().registrados === 0; i++) await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(criadas(m.hofos), 1);
+  assert.match(JSON.stringify(m.atualizadas.at(-1)?.blocos), /Leidi Costa escolheu: \*É um pedido, pode registrar\*/);
+  await tickets.intencao('CTIC:6.1', 'ignorar', 'Leidi Costa');
+  assert.equal(criadas(m.hofos), 1, 'o segundo clique não muda nada');
+
+  // Respondeu por escrito: ele relê com a resposta e registra.
+  await tickets.abrir({ ...mensagem, ts: '6.2', usuario: 'ULEIDI', texto: 'e o relatório podia ser verde', arquivos: [] });
+  assert.equal(await tickets.esclarecer('CTIC:6.2', { ts: '6.3', nome: 'Leidi Costa', texto: 'sim, registra', arquivos: [] }), true);
+  assert.equal(criadas(m.hofos), 2);
+  assert.match(String(m.hofos.at(-1)?.a.descricao), /> sim, registra[\s\S]*Conversa antes do pedido[\s\S]*relatório podia ser verde[\s\S]*Estagiário: <@ULEIDI>/);
+  assert.equal(await tickets.esclarecer('CTIC:6.2', { ts: '6.4', nome: 'Leidi Costa', texto: 'oi', arquivos: [] }), false, 'só uma vez');
+});
+
+test('formulário: o Estagiário posta o pedido, mostra em que pé está, sobe os prints e marca quem pediu no fim', async (t) => {
+  const m = await montar(t, { canalDoFormulario: 'CTIC' });
+  const tickets = criarTickets(m.deps);
+  const { ts } = await tickets.abrirDoFormulario({
+    usuario: 'ULEIDI', nome: 'Leidi Costa', projeto: 'hofos', projetoNome: 'HofOS', solicitacao: 'Agenda não abre', descricao: 'Desde ontem, <!channel> no celular.', arquivos: [PRINT],
+  });
+  const raiz = m.falas[0];
+  assert.equal(raiz.thread, undefined, 'a mensagem do ticket abre a conversa');
+  assert.match(JSON.stringify(raiz.blocos), /Agenda não abre[\s\S]*&lt;!channel&gt;[\s\S]*<@ULEIDI>[\s\S]*Recebido/);
+  assert.equal(m.cards[0].projeto, 'hofos');
+  assert.match(String(m.hofos[0].a.descricao), /Projeto: HofOS[\s\S]*Solicitação: Agenda não abre/);
+  assert.deepEqual(m.enviados[0], { thread: ts, nomes: ['Tela-do-erro.png'], comentario: 'Prints do pedido' });
+  assert.match(JSON.stringify(m.atualizadas.at(-1)?.blocos), /HOF-4000[\s\S]*Card #7[\s\S]*Na fila/);
+  m.kanban.situacao = { coluna: 'orquestrador', estado: 'esperando' };
+  await tickets.retomar();
+  assert.match(JSON.stringify(m.atualizadas.at(-1)?.blocos), /Esperando sua resposta/);
+  const atualizacoes = m.atualizadas.length;
+  await tickets.retomar();
+  assert.equal(m.atualizadas.length, atualizacoes, 'só atualiza quando muda');
+  assert.deepEqual(tickets.doUsuario('ULEIDI').map((x) => [x.titulo, x.situacao, x.projeto]), [['Agenda não abre', 'esperando', 'HofOS']]);
+
+  m.kanban.prints = [{ nome: 'Agenda aberta.png', conteudo: PNG }];
+  m.kanban.concluido = true;
+  await tickets.retomar();
+  assert.match(m.falas.at(-1)!.texto, /^<@ULEIDI> A agenda voltou a abrir/);
+  assert.deepEqual(m.enviados.at(-1), { thread: ts, nomes: ['Agenda aberta.png'], comentario: 'Print da solução' });
+  assert.match(JSON.stringify(m.atualizadas.at(-1)?.blocos), /Pronto/);
+  await tickets.retomar();
+  assert.equal(m.enviados.length, 2, 'os prints vão uma vez só');
 });
 
 test('na dúvida ele não responde nem registra: espera a decisão, e aprende com ela', async (t) => {
@@ -367,7 +461,8 @@ test('pergunta com resposta incerta, ou com as tarefas fora do ar, vira dúvida'
   await tickets.abrir({ ...mensagem, ts: '2.1', arquivos: [] });
   fora = true;
   await tickets.abrir({ ...mensagem, ts: '2.2', arquivos: [] });
-  assert.equal(m.falas.length, 0);
+  assert.deepEqual(m.falas.map((f) => f.thread), ['2.1', '2.2'], 'avisa que vai confirmar com o time, sem dar a resposta incerta');
+  assert.ok(m.falas.every((f) => !f.texto.includes('sexta')));
   assert.deepEqual(tickets.lista().map((l) => [l.duvida?.motivo, l.duvida?.sugestao]), [
     ['Não consegui consultar as tarefas para responder.', ''],
     ['Pediram um prazo e a tarefa não tem.', 'Fica pronto sexta.'],

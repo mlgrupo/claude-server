@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { comentar, guardarPrint } from './loja.js';
+import { comentar, guardarPrint, perguntasAbertas } from './loja.js';
 import { registrarDecisao } from './memoria.js';
 import { pendencias } from './repos.js';
 import { ErroDaEquipe, type Card, type CriterioTestado, type PapelDev, type Papel, type Projeto } from './tipos.js';
@@ -48,6 +48,8 @@ export interface Contexto {
   /** Quando a etapa começou (vale entre retomadas). */
   inicio: string;
   resultado?: Resultado;
+  /** Perguntou a quem pediu e precisa da resposta para seguir: a etapa para e o card espera. */
+  esperando?: boolean;
 }
 
 const ok = (text: string) => ({ content: [{ type: 'text' as const, text }] });
@@ -125,6 +127,11 @@ export function esperaEvitavel(r: Extract<Resultado, { tipo: 'missao' }>): strin
 // ---------------------------------------------------------------------------
 
 const texto = (max: number) => z.string().trim().min(1).max(max);
+const OPCOES = z
+  .array(texto(200))
+  .max(5)
+  .default([])
+  .describe('De 2 a 5 respostas prontas, curtas, para a pessoa escolher com um clique (ponha a sua recomendação primeiro). Lista vazia se a resposta for aberta.');
 const dev = z.enum(['frontend', 'backend']);
 
 export function servidorDoKanban(ctx: Contexto) {
@@ -156,14 +163,15 @@ export function servidorDoKanban(ctx: Contexto) {
     ),
     tool(
       'perguntar',
-      'Faz uma pergunta para a pessoa dona do card SEM parar o trabalho: você diz com o que vai seguir e continua. Use só quando a resposta muda o resultado e não há padrão óbvio. Junte tudo em uma pergunta, com as opções.',
+      'Pergunta técnica para a equipe que cuida do kanban, SEM parar o trabalho: você diz com o que vai seguir e continua. Use só quando a resposta muda o resultado e não há padrão óbvio. Junte tudo em uma pergunta.',
       {
         pergunta: texto(4000),
+        opcoes: OPCOES,
         sigo_com: texto(1500).describe('O que você vai fazer enquanto a resposta não chega, em uma ou duas frases simples'),
       },
       (a) =>
         seguro(async () => {
-          comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'pergunta', texto: a.pergunta, seguiuCom: a.sigo_com, chave: ctx.chave });
+          comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'pergunta', texto: a.pergunta, opcoes: a.opcoes, seguiuCom: a.sigo_com, chave: ctx.chave });
           return ok('Pergunta publicada. Não espere a resposta: continue agora com o que você disse em sigo_com e termine a etapa. Se a pessoa responder, você será avisado.');
         }),
     ),
@@ -300,6 +308,23 @@ export function servidorDoKanban(ctx: Contexto) {
       }),
   );
 
-  const entrega = ctx.chave === 'ambiente' ? [ambiente] : ctx.chave === 'missao' ? [missao, ...(ctx.card.conferencia ? [manter] : [])] : ctx.chave === 'teste' ? [veredito] : [tarefa];
+  // Só quem monta a missão pergunta a quem pediu: depois dela, o que foi pedido já está decidido.
+  const perguntarAoSolicitante = tool(
+    'perguntar_ao_solicitante',
+    'Pergunta a quem PEDIU o card, quando você não tem certeza de que entendeu o pedido (o que a pessoa quer, em que tela, qual comportamento espera) e um palpite errado faria a equipe construir a coisa errada. O card PARA até a pessoa responder. Não use para dúvida técnica: essa vai em `perguntar`.',
+    {
+      pergunta: texto(1500).describe('Uma pergunta só, em palavras simples, para alguém que não é de tecnologia'),
+      opcoes: OPCOES,
+    },
+    (a) =>
+      seguro(async () => {
+        if (perguntasAbertas(ctx.card).some((p) => p.para === 'solicitante')) return recusa('Já existe uma pergunta esperando quem pediu. Encerre agora e espere a resposta.');
+        comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'pergunta', texto: a.pergunta, opcoes: a.opcoes, para: 'solicitante', chave: ctx.chave });
+        ctx.esperando = true;
+        return ok('Pergunta enviada para quem pediu. Encerre agora a sua resposta, sem entregar a missão e sem chamar outras ferramentas: quando a pessoa responder, você continua desta mesma conversa.');
+      }),
+  );
+
+  const entrega = ctx.chave === 'ambiente' ? [ambiente] : ctx.chave === 'missao' ? [missao, perguntarAoSolicitante, ...(ctx.card.conferencia ? [manter] : [])] : ctx.chave === 'teste' ? [veredito] : [tarefa];
   return createSdkMcpServer({ name: 'kanban', version: '1.0.0', tools: [...comuns, ...entrega], alwaysLoad: true });
 }

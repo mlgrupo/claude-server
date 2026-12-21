@@ -1,19 +1,35 @@
 {
   "display_information": {
     "name": "Estagiário",
-    "description": "Registra os tickets da equipe e explica as tarefas de um jeito simples.",
+    "description": "Abre e acompanha os tickets do time e explica as tarefas de um jeito simples.",
     "background_color": "#1f2937"
   },
   "features": {
     "app_home": {
-      "home_tab_enabled": false,
+      "home_tab_enabled": true,
       "messages_tab_enabled": true,
       "messages_tab_read_only_enabled": false
     },
     "bot_user": {
       "display_name": "Estagiário",
       "always_online": true
-    }
+    },
+    "shortcuts": [
+      {
+        "name": "Abrir ticket",
+        "type": "global",
+        "callback_id": "abrir_ticket",
+        "description": "Pedir algo ao time de tecnologia"
+      }
+    ],
+    "slash_commands": [
+      {
+        "command": "/ticket",
+        "url": "https://claude-server-production-bf2fccdc.up.railway.app/api/slack/comando",
+        "description": "Abrir um ticket para o time de tecnologia",
+        "should_escape": false
+      }
+    ]
   },
   "oauth_config": {
     "scopes": {
@@ -21,7 +37,9 @@
         "app_mentions:read",
         "channels:history",
         "chat:write",
+        "commands",
         "files:read",
+        "files:write",
         "groups:history",
         "im:history",
         "reactions:write",
@@ -35,11 +53,16 @@
     "event_subscriptions": {
       "request_url": "https://claude-server-production-bf2fccdc.up.railway.app/api/slack/eventos",
       "bot_events": [
+        "app_home_opened",
         "app_mention",
         "message.channels",
         "message.groups",
         "message.im"
       ]
+    },
+    "interactivity": {
+      "is_enabled": true,
+      "request_url": "https://claude-server-production-bf2fccdc.up.railway.app/api/slack/interacoes"
     },
     "org_deploy_enabled": false,
     "socket_mode_enabled": false,

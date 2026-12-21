@@ -20,6 +20,9 @@ export function assinaturaValida(
   return esperada.length === recebida.length && crypto.timingSafeEqual(esperada, recebida);
 }
 
+/** Um bloco do Block Kit. */
+export type Bloco = Record<string, unknown>;
+
 export interface PerfilDoSlack {
   id: string;
   nome: string;
@@ -41,6 +44,7 @@ export interface ArquivoDoSlack {
   name?: string;
   mimetype?: string;
   size?: number;
+  url_private?: string;
   url_private_download?: string;
   permalink?: string;
 }
@@ -52,7 +56,15 @@ export interface Slack {
   grupo(apelido: string): Promise<{ id: string; pessoas: string[] }>;
   /** As mensagens anteriores da conversa, da mais antiga para a mais nova. */
   contexto(canal: string, ts: string, thread: string | undefined): Promise<MensagemDoSlack[]>;
-  responder(canal: string, texto: string, thread?: string): Promise<void>;
+  /** Devolve o ts da mensagem. Com blocos, o texto fica para notificação e leitores de tela. */
+  responder(canal: string, texto: string, thread?: string, blocos?: Bloco[]): Promise<string | undefined>;
+  atualizar(canal: string, ts: string, texto: string, blocos?: Bloco[]): Promise<void>;
+  /** Abre uma janela (o formulário). O gatilho vale 3 segundos. */
+  abrirJanela(gatilho: string, janela: Record<string, unknown>): Promise<void>;
+  /** A aba Início do app, para uma pessoa. */
+  publicarInicio(usuario: string, janela: Record<string, unknown>): Promise<void>;
+  /** Sobe arquivos na conversa. Precisa da permissão files:write. */
+  enviarArquivos(canal: string, thread: string | undefined, arquivos: Array<{ nome: string; conteudo: Buffer }>, comentario?: string): Promise<void>;
   reagir(canal: string, ts: string, ligar: boolean, emoji?: string): Promise<void>;
   link(canal: string, ts: string): Promise<string>;
   baixar(url: string, maxBytes: number): Promise<Buffer>;
@@ -132,13 +144,49 @@ export function criarSlack(token: string, buscar: typeof fetch = fetch): Slack {
       return thread && anteriores.length > 10 ? [anteriores[0], ...anteriores.slice(-9)] : anteriores.slice(-10);
     },
 
-    async responder(canal, texto, thread) {
-      await chamar('chat.postMessage', {
+    async responder(canal, texto, thread, blocos) {
+      const r = await chamar<{ ts?: string }>('chat.postMessage', {
         channel: canal,
         text: texto,
         unfurl_links: false,
         unfurl_media: false,
         ...(thread ? { thread_ts: thread } : {}),
+        ...(blocos ? { blocks: JSON.stringify(blocos) } : {}),
+      });
+      return r.ts;
+    },
+
+    async atualizar(canal, ts, texto, blocos) {
+      await chamar('chat.update', { channel: canal, ts, text: texto, ...(blocos ? { blocks: JSON.stringify(blocos) } : {}) });
+    },
+
+    async abrirJanela(gatilho, janela) {
+      await chamar('views.open', { trigger_id: gatilho, view: JSON.stringify(janela) });
+    },
+
+    async publicarInicio(usuario, janela) {
+      await chamar('views.publish', { user_id: usuario, view: JSON.stringify(janela) });
+    },
+
+    async enviarArquivos(canal, thread, arquivos, comentario) {
+      const enviados: Array<{ id: string; title: string }> = [];
+      for (const a of arquivos.slice(0, 10)) {
+        const { upload_url: url, file_id: id } = await chamar<{ upload_url: string; file_id: string }>('files.getUploadURLExternal', {
+          filename: a.nome,
+          length: a.conteudo.length,
+        });
+        // O endereço é do próprio Slack, e o envio dele não leva o token.
+        if (new URL(url).protocol !== 'https:' || !new URL(url).hostname.endsWith('.slack.com')) throw new Error('o Slack mandou um endereço de envio estranho');
+        const r = await buscar(url, { method: 'POST', body: new Uint8Array(a.conteudo), signal: AbortSignal.timeout(60_000) });
+        if (!r.ok) throw new Error(`o Slack não aceitou o arquivo (${r.status})`);
+        enviados.push({ id, title: a.nome });
+      }
+      if (!enviados.length) return;
+      await chamar('files.completeUploadExternal', {
+        files: JSON.stringify(enviados),
+        channel_id: canal,
+        ...(thread ? { thread_ts: thread } : {}),
+        ...(comentario ? { initial_comment: comentario } : {}),
       });
     },
 

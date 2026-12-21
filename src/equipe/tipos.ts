@@ -17,9 +17,10 @@ export const NOME_DA_COLUNA: Record<Coluna, string> = {
 
 /**
  * parado: ninguém trabalha nele. fila: esperando um agente livre. rodando: em execução.
- * erro: parou e precisa de alguém. Pergunta em aberto não para o card: ela mora no comentário.
+ * erro: parou e precisa de alguém. Pergunta técnica em aberto não para o card: ela mora no comentário.
+ * esperando: o Orquestrador não sabe se entendeu o pedido e espera a resposta de quem pediu.
  */
-export type Estado = 'parado' | 'fila' | 'rodando' | 'erro';
+export type Estado = 'parado' | 'fila' | 'rodando' | 'erro' | 'esperando';
 
 export const PRIORIDADES = ['urgente', 'alta', 'media', 'baixa'] as const;
 export type Prioridade = (typeof PRIORIDADES)[number];
@@ -77,6 +78,13 @@ export interface Comentario {
   seguiuCom?: string;
   /** Só em pergunta: a etapa em que ela foi feita (missao, teste, ambiente ou id da subtarefa). */
   chave?: string;
+  /** Só em pergunta: as respostas que o agente sugere, para escolher com um clique. */
+  opcoes?: string[];
+  /**
+   * Só em pergunta. equipe (o padrão): dúvida técnica, fica no kanban e ninguém para.
+   * solicitante: não sabe se entendeu o pedido; vai para quem pediu e o card espera.
+   */
+  para?: 'solicitante' | 'equipe';
 }
 
 export interface Subtarefa {

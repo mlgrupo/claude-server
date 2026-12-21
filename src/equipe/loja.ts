@@ -455,7 +455,7 @@ export const perguntasAbertas = (card: Card) => card.comentarios.filter((c) => c
 
 export function comentar(
   card: Card,
-  c: { autor: string; papel?: Papel; tipo: Comentario['tipo']; texto: string; prints?: Print[]; seguiuCom?: string; chave?: string },
+  c: { autor: string; papel?: Papel; tipo: Comentario['tipo']; texto: string; prints?: Print[]; seguiuCom?: string; chave?: string; opcoes?: string[]; para?: Comentario['para'] },
   ...outras: Mudanca[]
 ): Comentario {
   const comentario: Comentario = {
@@ -469,6 +469,8 @@ export function comentar(
     ...(c.tipo === 'pergunta' ? { aberta: true } : {}),
     ...(c.seguiuCom ? { seguiuCom: mascarar(card.projetoId, c.seguiuCom).slice(0, 4_000) } : {}),
     ...(c.chave ? { chave: c.chave } : {}),
+    ...(c.tipo === 'pergunta' && c.opcoes?.length ? { opcoes: c.opcoes.map((o) => mascarar(card.projetoId, o).slice(0, 300)).slice(0, 5) } : {}),
+    ...(c.tipo === 'pergunta' && c.para === 'solicitante' ? { para: 'solicitante' as const } : {}),
   };
   card.comentarios.push(comentario);
   salvarCard(card, { evento: 'card.comentario', dados: { comentario } }, ...outras);

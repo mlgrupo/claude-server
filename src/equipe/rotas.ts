@@ -136,7 +136,10 @@ export function rotasDaEquipe(): Router {
   r.post('/cards/:id/comentarios', rota(async (req, res) => {
     const b = corpo(req);
     const c = card(req);
-    comentarComoPessoa(c, typeof b.texto === 'string' ? b.texto : '', await lerImagens(c, b.imagens), { confirma: b.confirma === true });
+    comentarComoPessoa(c, typeof b.texto === 'string' ? b.texto : '', await lerImagens(c, b.imagens), {
+      confirma: b.confirma === true,
+      ...(typeof b.pergunta === 'string' ? { pergunta: b.pergunta } : {}),
+    });
     res.status(201).json(c);
   }));
   r.post('/cards/:id/parar', rota((req, res) => {

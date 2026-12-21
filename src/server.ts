@@ -52,7 +52,9 @@ import {
   iniciarEstagiario,
   painelDosTickets,
   perguntarAoEstagiario,
+  receberComandoDoSlack,
   receberEventoDoSlack,
+  receberInteracaoDoSlack,
 } from './estagiario.js';
 import { listFiles, sendWorkspaceFile } from './files.js';
 import { HttpError, abortAll, activeRunFor, getRun, runningCount, startRun, stopRun, subscribe, type Run, type RunEvent } from './runner.js';
@@ -105,6 +107,8 @@ async function main(): Promise<void> {
   app.disable('x-powered-by');
   // Antes do JSON: a assinatura do Slack é conferida sobre o corpo cru.
   app.post('/api/slack/eventos', express.raw({ type: () => true, limit: '1mb' }), receberEventoDoSlack);
+  app.post('/api/slack/interacoes', express.raw({ type: () => true, limit: '1mb' }), receberInteracaoDoSlack);
+  app.post('/api/slack/comando', express.raw({ type: () => true, limit: '1mb' }), receberComandoDoSlack);
   // Os agentes e o kanban recebem imagens em base64: corpo maior só nessas rotas.
   const jsonPadrao = express.json({ limit: '2mb' });
   const jsonDosAgentes = express.json({ limit: '25mb' });

@@ -96,18 +96,39 @@
 .destinos button:disabled { opacity: 1; background: none; box-shadow: inset 0 0 0 1.5px var(--rule); cursor: default; }
 .destinos small { font-size: .88rem; color: var(--ink-2); }
 
-/* ---------- Detalhe do card ---------- */
-.drawer { position: absolute; inset: 0 0 0 auto; z-index: 5; width: min(760px, 100%); display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--rule); box-shadow: -16px 0 48px rgba(6, 28, 35, .22); }
-.drawer-head { flex: none; padding: 12px 20px 10px; max-height: 46vh; overflow-y: auto; }
+/* ---------- Detalhe do card: ocupa a área toda ----------
+   A coluna da conversa rola inteira; as abas e o campo de resposta ficam presos. */
+.drawer { position: absolute; inset: 0; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); background: var(--surface); }
+.drawer-main { min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.drawer-main > .tabs { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.drawer-prints { display: none; }
+.drawer-head { flex: none; padding: 12px 20px 10px; }
 .drawer-head h2 { margin: 6px 0 12px; font-size: 1.5rem; font-weight: 800; letter-spacing: -.025em; line-height: 1.2; overflow-wrap: anywhere; }
 .drawer-head .prio { margin-left: 0; }
 .drawer-x svg:last-child { display: none; }
 .move { display: flex; align-items: center; gap: 8px; font-size: .94rem; color: var(--ink-2); }
 .banner { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--sunk); font-size: .95rem; overflow-wrap: anywhere; }
 .banner p { margin: 2px 0 0; }
-.banner.ask { background: var(--saffron-wash); color: var(--saffron-ink); max-height: 45vh; overflow: auto; }
+.banner.ask { background: var(--saffron-wash); color: var(--saffron-ink); }
 .banner.ask .row { margin-top: 10px; }
 .banner.ask .btn-line { border-color: currentColor; color: inherit; }
+.banner .pergunta { margin-top: 8px; }
+.banner .pergunta + .pergunta { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--saffron); }
+.banner .quem { margin: 0 0 2px; }
+/* Respostas que o agente sugere: um clique responde. */
+.opcoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.opcoes .btn-line { white-space: normal; text-align: left; justify-content: flex-start; overflow-wrap: anywhere; }
+.banner.ask .opcoes .btn-line { background: var(--surface); color: var(--ink); border-color: var(--saffron); }
+@media (hover: hover) { .banner.ask .opcoes .btn-line:hover:not(:disabled) { border-color: var(--saffron-ink); } }
+.say .opcoes .btn-line { min-height: 36px; padding: .3rem .85rem; border-radius: 99px; font-weight: 500; }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; }
+.chips li { display: inline-flex; align-items: center; gap: 4px; padding: 3px 11px; border: 1px solid var(--rule); border-radius: 99px; font-size: .88rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.chips .escolhida { border-color: var(--teal); color: var(--teal); font-weight: 600; }
+.chips svg { flex: none; width: 16px; height: 16px; stroke-width: 2.2; }
+.estado { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 99px; background: var(--sunk); color: var(--ink-2); font-size: .9rem; font-weight: 600; }
+.estado .run-dot { margin: 0; }
+.estado-esperando { background: var(--saffron); color: var(--on-saffron); }
+.estado-erro { background: var(--crimson-wash); color: var(--crimson); }
 .goes-on { font-size: .92rem; opacity: .9; }
 .say .goes-on { margin: 8px 0 0; }
 .banner.bad { background: var(--crimson-wash); color: var(--crimson); }
@@ -115,9 +136,9 @@
 .tabs button { min-height: 44px; border: 0; background: transparent; padding: .4rem .6rem; font-size: .95rem; color: var(--ink-2); white-space: nowrap; border-bottom: 3px solid transparent; }
 .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--saffron); }
 .tabs button:focus-visible { outline-offset: -3px; }
-.drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 20px 24px; }
+.drawer-body { flex: 1 0 auto; min-height: 40vh; padding: 18px 20px 24px; }
 .drawer-body h3 { margin: 1.5em 0 .5em; font-size: 1.08rem; }
-.drawer-foot { flex: none; padding: 10px 20px 14px; border-top: 1px solid var(--rule); display: grid; gap: 8px; background: var(--surface); }
+.drawer-foot { flex: none; position: sticky; bottom: 0; z-index: 2; padding: 10px 20px 14px; border-top: 1px solid var(--rule); display: grid; gap: 8px; background: var(--surface); }
 .drawer-foot textarea, .field input, .field select, .field textarea, .repo input, .var input, .copy-row input {
   width: 100%; min-height: 42px; padding: .5rem .75rem;
   border: 1.5px solid var(--rule); border-radius: var(--radius-sm);
@@ -125,6 +146,16 @@
 }
 .drawer-foot textarea, .field textarea { resize: vertical; max-height: 50vh; }
 .card-desc { padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+/* Com espaço, a conversa fica numa coluna de leitura e todos os prints ao lado. */
+@media (min-width: 1100px) {
+  .drawer { grid-template-columns: minmax(0, 760px) minmax(340px, 1fr); }
+  .drawer-prints { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 24px 28px; border-left: 1px solid var(--rule); background: var(--sunk); }
+  .drawer-prints h3 { display: flex; align-items: baseline; gap: 8px; margin: 6px 56px 14px 0; font-size: 1.08rem; }
+  .drawer-prints .shots.big { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+  .drawer-prints .shots button { background: var(--surface); }
+  .drawer-x { position: absolute; top: 12px; right: 16px; }
+  @media (hover: hover) { .drawer-x:hover { background: var(--rule); } }
+}
 
 .talk { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 20px; }
 .say { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; }
@@ -305,8 +336,9 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 8
 
   /* O card ocupa a tela e rola inteiro; as abas e o campo de resposta ficam presos. */
   .drawer { display: block; width: 100%; border: 0; box-shadow: none; overflow-y: auto; overscroll-behavior: contain; }
-  .drawer-head { max-height: none; overflow: visible; padding: 0 16px 12px; }
-  .drawer-head > .row:first-child { position: sticky; top: 0; flex-wrap: nowrap; margin: 0 -16px; padding: 6px 12px 6px 4px; background: var(--petrol); color: #fff; --ink: #fff; --rule: var(--petrol-3); --ink-2: var(--petrol-ink); --focus: #fff; }
+  .drawer-main { display: contents; }
+  .drawer-head { padding: 0 16px 12px; }
+  .drawer-head > .row:first-child { position: sticky; top: 0; z-index: 3; flex-wrap: nowrap; margin: 0 -16px; padding: 6px 12px 6px 4px; background: var(--petrol); color: #fff; --ink: #fff; --rule: var(--petrol-3); --ink-2: var(--petrol-ink); --focus: #fff; }
   .drawer-head > .row:first-child .btn-ghost { color: var(--petrol-ink); }
   .drawer-x { order: -1; }
   .drawer-x svg:first-child { display: none; }
@@ -316,11 +348,13 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 8
   .drawer-head .row > .btn-primary { flex: 1 1 100%; min-height: 48px; font-size: 1rem; }
   .move { flex: 1 1 auto; }
   .move select { flex: 1; min-height: 44px; }
-  .banner.ask { max-height: none; }
-  .drawer > .tabs { position: sticky; top: 0; z-index: 2; background: var(--surface); padding: 0 8px; }
-  .drawer-body { overflow: visible; min-height: 40vh; padding: 18px 16px 24px; }
+  .banner.ask .opcoes .btn-line { flex: 1 1 100%; min-height: 48px; }
+  .banner.ask .row > .btn-line { flex: 1 1 auto; min-height: 44px; }
+  .say .opcoes .btn-line { min-height: 44px; }
+  .drawer-main > .tabs { padding: 0 8px; }
+  .drawer-body { padding: 18px 16px 24px; }
   .shots:not(.big) figure { flex: 1 1 130px; max-width: 220px; }
-  .drawer-foot { position: sticky; bottom: 0; z-index: 2; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; padding: 8px 10px calc(8px + var(--base)); }
+  .drawer-foot { grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; padding: 8px 10px calc(8px + var(--base)); }
   .drawer-foot .row { display: contents; }
   .drawer-foot .row > .grow { display: none; }
   .drawer-foot textarea { order: 1; min-height: 44px; max-height: 30vh; border-radius: 12px; resize: none; field-sizing: content; }

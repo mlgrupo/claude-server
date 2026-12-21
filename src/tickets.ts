@@ -17,7 +17,8 @@ import type { Request, Response } from 'express';
 import { ErroDeAgente, type Imagem } from './agentes.js';
 import { config } from './config.js';
 import { perguntarAoModelo } from './modelo.js';
-import type { ArquivoDoSlack, Slack } from './slack.js';
+import { botoes, escapar, mensagemDoTicket, perguntaRespondida, situacaoDoCard, type Situacao, type TicketNaLista } from './formulario.js';
+import type { ArquivoDoSlack, Bloco, Slack } from './slack.js';
 import { criarTarefa, detalharTarefa, hojeEmSaoPaulo, mapaEmTexto, semSegredos, tarefasProntas, type ChamarHofOS, type Mapa, type TarefaCriada } from './tarefas.js';
 
 // ---------------------------------------------------------------------------
@@ -56,8 +57,10 @@ async function copiarAnexos(slack: Slack, arquivos: ArquivoDoSlack[]): Promise<A
     const noSlack: Anexo = { nome, mime: a.mimetype ?? '', url: a.permalink ?? '' };
     try {
       if (!config.appUrl) throw new Error('APP_URL não definida: o anexo não teria link');
-      if (!a.url_private_download || (a.size ?? 0) > MAX_BYTES) throw new Error('arquivo externo ou maior que 50 MB');
-      const conteudo = await slack.baixar(a.url_private_download, MAX_BYTES);
+      // O que vem pelo formulário pode trazer só o url_private.
+      const url = a.url_private_download ?? a.url_private;
+      if (!url || (a.size ?? 0) > MAX_BYTES) throw new Error('arquivo externo ou maior que 50 MB');
+      const conteudo = await slack.baixar(url, MAX_BYTES);
       const id = crypto.randomBytes(32).toString('base64url');
       await fs.mkdir(path.join(pastaDosAnexos(), id), { recursive: true });
       await fs.writeFile(path.join(pastaDosAnexos(), id, nome), conteudo);
@@ -154,6 +157,8 @@ export interface Ficha {
   /** Só em "duvida": o que ele não sabe decidir, e o que responderia. */
   motivo: string;
   sugestao: string;
+  /** Só em "duvida". solicitante: não entendeu o que a pessoa quer e pergunta a ela. equipe: alguém do time decide. */
+  duvidaPara?: 'solicitante' | 'equipe';
 }
 
 const texto = { type: 'string' };
@@ -174,8 +179,9 @@ const ESQUEMA_DA_FICHA = {
     confirmacao: texto,
     motivo: texto,
     sugestao: texto,
+    duvidaPara: { type: 'string', enum: ['solicitante', 'equipe', ''] },
   },
-  required: ['tipo', 'titulo', 'contexto', 'objetivo', 'criterios', 'destino', 'prioridade', 'alcance', 'prazo', 'parecida', 'pergunta', 'confirmacao', 'motivo', 'sugestao'],
+  required: ['tipo', 'titulo', 'contexto', 'objetivo', 'criterios', 'destino', 'prioridade', 'alcance', 'prazo', 'parecida', 'pergunta', 'confirmacao', 'motivo', 'sugestao', 'duvidaPara'],
   additionalProperties: false,
 };
 
@@ -193,6 +199,7 @@ TIPO
 - "conversa": agradecimento, aviso, combinado entre pessoas ou bate-papo que não pede nada de você.
 - "duvida": você não tem certeza do que fazer. Não chute: quem cuida do canal vai decidir. Use quando a mensagem pode ser entendida de dois jeitos, quando não dá para saber se é um pedido ou só um comentário, quando pedem opinião, decisão, promessa de prazo ou algo que a lista não responde, ou quando o assunto é delicado (reclamação de alguém, dinheiro, contrato, cliente irritado com a empresa).
   Em "motivo", diga em uma frase simples o que você não sabe decidir. Em "sugestao", escreva a resposta que daria no Slack, curta e direta (até 2 frases), ou deixe vazio se acha melhor não responder. Preencha também a ficha, para o caso de virar ticket.
+  Em "duvidaPara": "solicitante" quando a dúvida é sobre o que a pessoa quer (é um pedido ou só um comentário? qual das duas coisas ela quis dizer?). Aí você pergunta a ela no Slack antes de seguir: escreva em "pergunta" uma pergunta curta e simples para ela. "equipe" quando depende de alguém do time (opinião, decisão, promessa de prazo, dinheiro, contrato, assunto delicado, algo que a lista não responde). Fora de "duvida", deixe vazio.
 - Se houver decisões anteriores em casos parecidos, siga o mesmo critério em vez de ter a mesma dúvida de novo.
 
 FICHA (em "ticket" e "duvida"; nos outros tipos, deixe os textos vazios)
@@ -312,10 +319,10 @@ const INSTRUCOES_DO_AVISO: Record<Aviso['assunto'], string> = {
 - Se os fatos disserem que acabou de ser publicado, avise que pode levar alguns minutos para aparecer.
 - Feche com um convite curto para conferir e responder ali se faltar algo, com palavras diferentes a cada vez.
 - Se os fatos não contarem o que foi feito, diga que o pedido foi atendido, descrevendo o pedido com as suas palavras. Não invente detalhe.`,
-  pergunta: `A equipe que está fazendo o pedido ficou com uma dúvida, e você leva a pergunta para a pessoa. Escreva curto:
-- Um parágrafo com a dúvida em palavras simples e o motivo de ela importar. Não mude o sentido nem responda por ela.
-- Se a pergunta tiver opções, mantenha todas, com a mesma letra ou número, uma por linha e em poucas palavras.
-- Termine dizendo com o que a equipe seguiu enquanto isso, que ninguém está parado, e convidando a responder ali mesmo.`,
+  pergunta: `A equipe que está fazendo o pedido não tem certeza se entendeu o que a pessoa quer, e parou para perguntar antes de seguir. Você leva a pergunta para ela. Escreva curto:
+- Um parágrafo com a dúvida em palavras simples e por que ela importa. Não mude o sentido nem responda por ela.
+- Se os fatos trouxerem opções, não liste: elas aparecem como botões logo abaixo da sua mensagem. Diga só que dá para escolher ou responder ali mesmo.
+- Diga que o time continua assim que ela responder.`,
 };
 
 export const redigirNoCodex: Redigir = async ({ assunto, nome, fatos, ultimas }) => {
@@ -417,6 +424,14 @@ export interface Ticket {
   arquivos: ArquivoDoSlack[];
   /** Raiz da thread, se o pedido foi feito dentro de uma. */
   thread?: string;
+  /** Quem pediu, no Slack: o Estagiário marca a pessoa quando precisa dela. */
+  usuario?: string;
+  /** Veio do formulário: a mensagem raiz é do Estagiário e mostra em que pé o pedido está. */
+  formulario?: { projeto: string; projetoNome: string; solicitacao: string; descricao: string; situacao?: Situacao; printsNoSlack?: boolean };
+  /** Ele perguntou se é um pedido ou só uma dúvida (com botões) e espera a pessoa escolher. */
+  perguntouIntencao?: { ts?: string; texto: string };
+  /** As perguntas da equipe postadas na thread, para trocar os botões pela escolha. */
+  perguntasNoSlack?: Record<string, { ts: string; texto: string }>;
   /** Pessoas do time marcadas num canal comum. Ausente: veio do canal de tickets. */
   marcados?: string[];
   conversa?: string[];
@@ -439,7 +454,7 @@ export interface Ticket {
   /** Perguntas da equipe que já foram para a thread. */
   perguntasAvisadas?: string[];
   /** Concluíram o card no kanban ou a task no HofOS. */
-  pronto?: { por: 'kanban' | 'hofos'; em: string; avisado: boolean; texto?: string };
+  pronto?: { por: 'kanban' | 'hofos'; em: string; avisado: boolean; texto?: string; prints?: boolean };
   /** O que ele já disse nesta thread, para as próximas mensagens não saírem iguais. */
   falas?: Array<{ em: string; texto: string }>;
   /** O card saiu de Concluído: só um fim depois disto vale. */
@@ -459,10 +474,17 @@ export interface Quadro {
     autor: string;
     links: string[];
     imagens: ImagemDoTicket[];
+    /** Projeto do kanban. Ausente: o de ESTAGIARIO_KANBAN_PROJETO. */
+    projeto?: string;
   }): Promise<{ numero: number; url: string | null }>;
-  comentar(numero: number, c: { autor: string; texto: string; imagens: ImagemDoTicket[] }): Promise<void>;
-  /** Perguntas da equipe ainda sem resposta. */
-  perguntas(numero: number): Array<{ id: string; texto: string; seguiuCom?: string }>;
+  /** Com `pergunta`, é a opção escolhida daquela pergunta. */
+  comentar(numero: number, c: { autor: string; texto: string; imagens: ImagemDoTicket[]; pergunta?: string }): Promise<void>;
+  /** Perguntas da equipe para quem pediu, ainda sem resposta. O card espera por elas. */
+  perguntas(numero: number): Array<{ id: string; texto: string; opcoes: string[] }>;
+  /** Onde o card está. Undefined: foi apagado. */
+  situacao(numero: number): { coluna: string; estado: string } | undefined;
+  /** Os prints do teste final, para mostrar a solução a quem pediu. */
+  prints(numero: number): Promise<ImagemDoTicket[]>;
   /** O que a equipe fez no card, para ele contar a quem pediu. */
   entregue(numero: number): string;
   /** Undefined: o card foi apagado. */
@@ -499,6 +521,27 @@ const CONFERIR_HOFOS_MS = 5 * 60_000;
 const ETIQUETA = 'slack';
 const EMOJI_DA_DUVIDA = 'thinking_face';
 
+/** Quando a decisão é do time: quem escreveu não fica sem saber que foi visto. */
+const VOU_CONFIRMAR = [
+  'Boa pergunta. Vou confirmar com o time e te respondo aqui.',
+  'Deixa eu ver isso com o pessoal, para não te passar nada errado. Volto nesta conversa.',
+  'Essa eu prefiro checar com o time antes de responder. Te aviso aqui.',
+];
+/** Os botões de quando ele não entendeu o que a pessoa quer. */
+const INTENCOES = [
+  { acao: 'registrar' as const, rotulo: 'É um pedido, pode registrar' },
+  { acao: 'responder' as const, rotulo: 'Era só uma dúvida' },
+  { acao: 'ignorar' as const, rotulo: 'Não precisa de nada' },
+];
+
+const secao = (texto: string): Bloco => ({ type: 'section', text: { type: 'mrkdwn', text: texto.length > 2_900 ? `${texto.slice(0, 2_900)}…` : texto } });
+const contexto = (texto: string): Bloco => ({ type: 'context', elements: [{ type: 'mrkdwn', text: texto }] });
+
+function dadosDoFormulario(t: Ticket) {
+  const f = t.formulario as NonNullable<Ticket['formulario']>;
+  return { usuario: t.usuario, nome: t.nome, projetoNome: f.projetoNome, solicitacao: f.solicitacao, descricao: f.descricao, codigo: t.hofos?.codigo, card: t.card?.numero };
+}
+
 export interface DependenciasDosTickets {
   slack: Slack;
   hofos: <T>(usar: (chamar: ChamarHofOS) => Promise<T>) => Promise<T>;
@@ -509,6 +552,8 @@ export interface DependenciasDosTickets {
   quadro: Quadro;
   responsavel: string;
   pasta: string;
+  /** Canal em que o formulário posta os tickets. */
+  canalDoFormulario?: string;
   /** Monta a resposta de uma pergunta sobre as tarefas. Com `duvida`, ela não sai sem uma pessoa aprovar. */
   perguntar: (p: { texto: string; nome: string; conversa?: string[]; codigo?: string }) => Promise<{ resposta: string; duvida: string }>;
   /** Texto seguro para o Slack. */
@@ -531,11 +576,17 @@ export function criarTickets(deps: DependenciasDosTickets) {
     tickets.delete(t.chave);
     await fs.rm(arquivo(t), { force: true });
   }
-  const falar = (t: Ticket, s: string) => slack.responder(t.canal, deps.formatar(s), t.thread ?? t.ts);
+  /** Marca quem pediu. A menção é posta aqui, nunca pelo texto do modelo, que sai escapado. */
+  const marca = (t: Ticket) => (t.usuario && /^[UW][A-Z0-9]{2,}$/.test(t.usuario) ? `<@${t.usuario}> ` : '');
+  async function falar(t: Ticket, s: string, o: { marcar?: boolean; blocos?: (texto: string) => Bloco[] } = {}): Promise<{ ts?: string; texto: string }> {
+    const texto = `${o.marcar ? marca(t) : ''}${deps.formatar(s)}`;
+    return { ts: await slack.responder(t.canal, texto, t.thread ?? t.ts, o.blocos?.(texto)), texto };
+  }
   /** Fala e guarda, para variar as próximas. Quem chama salva o ticket. */
-  async function avisar(t: Ticket, s: string): Promise<void> {
-    await falar(t, s);
+  async function avisar(t: Ticket, s: string, o: Parameters<typeof falar>[2] = {}): Promise<{ ts?: string; texto: string }> {
+    const dito = await falar(t, s, o);
     t.falas = [...(t.falas ?? []), { em: new Date().toISOString(), texto: s.slice(0, 600) }].slice(-5);
+    return dito;
   }
   const ultimas = () =>
     [...tickets.values()]
@@ -559,10 +610,41 @@ export function criarTickets(deps: DependenciasDosTickets) {
       });
   }
 
-  async function duvidar(t: Ticket, motivo: string, sugestao: string): Promise<void> {
+  /** Fica para uma pessoa do time decidir na tela Tickets. Com `avisarQuem`, diz a quem escreveu que vai confirmar. */
+  async function duvidar(t: Ticket, motivo: string, sugestao: string, avisarQuem = false): Promise<void> {
     Object.assign(t, { estado: 'duvida', duvida: { motivo: motivo.trim() || 'Não tenho certeza do que fazer com esta mensagem.', sugestao: sugestao.trim(), em: new Date().toISOString() } });
     await salvar(t);
     await slack.reagir(t.canal, t.ts, true, EMOJI_DA_DUVIDA).catch(() => undefined);
+    if (avisarQuem) await avisar(t, VOU_CONFIRMAR[tickets.size % VOU_CONFIRMAR.length]).then(() => salvar(t), () => undefined);
+  }
+
+  /** Não entendeu o que a pessoa quer: pergunta a ela, com botões, antes de seguir. */
+  async function perguntarIntencao(t: Ticket): Promise<void> {
+    const pergunta = t.ficha?.pergunta.trim() || 'Fiquei na dúvida: você quer que o time faça alguma coisa, ou é só uma pergunta?';
+    const motivo = `Perguntei a ${t.nome} se é um pedido ou só uma dúvida.${t.ficha?.motivo.trim() ? ` ${t.ficha.motivo.trim()}` : ''}`;
+    Object.assign(t, { estado: 'duvida', duvida: { motivo, sugestao: t.ficha?.sugestao.trim() ?? '', em: new Date().toISOString() }, perguntouIntencao: { texto: pergunta } });
+    // Salva antes de falar: se o Slack falhar, a dúvida continua na tela e ninguém recebe a pergunta duas vezes.
+    await salvar(t);
+    await slack.reagir(t.canal, t.ts, true, EMOJI_DA_DUVIDA).catch(() => undefined);
+    const { ts, texto } = await avisar(t, pergunta, {
+      marcar: true,
+      blocos: (texto) => [secao(texto), botoes('intencao', INTENCOES.map((i) => i.rotulo), (i) => ({ t: t.chave, a: INTENCOES[i].acao }), false)],
+    });
+    t.perguntouIntencao = { ts, texto };
+    await salvar(t);
+  }
+
+  /** A mensagem do formulário mostra em que pé o pedido está. */
+  async function mostrarSituacao(t: Ticket): Promise<void> {
+    const f = t.formulario;
+    if (!f) return;
+    const s: Situacao =
+      t.estado === 'desistiu' ? 'falhou' : !t.card ? (t.estado === 'registrado' ? 'fila' : 'recebido') : situacaoDoCard(quadro.situacao(t.card.numero), Boolean(t.pronto));
+    if (f.situacao === s) return;
+    const { texto, blocos } = mensagemDoTicket(dadosDoFormulario(t), s);
+    await slack.atualizar(t.canal, t.ts, texto, blocos);
+    f.situacao = s;
+    await salvar(t);
   }
 
   async function perguntar(p: Parameters<typeof deps.perguntar>[0]): Promise<{ resposta: string; duvida: string }> {
@@ -605,6 +687,13 @@ export function criarTickets(deps: DependenciasDosTickets) {
       t.anexos = await copiarAnexos(slack, t.arquivos);
       await salvar(t);
     }
+    if (t.formulario && !t.formulario.printsNoSlack) {
+      // O que se manda pelo formulário só quem mandou vê: as imagens vão para a conversa do ticket.
+      const imagens = await lerImagens(t.anexos);
+      if (imagens.length) await slack.enviarArquivos(t.canal, t.ts, imagens, 'Prints do pedido').catch((err: Error) => console.error(`[tickets] ${t.chave}: prints do pedido fora do Slack:`, err.message));
+      t.formulario.printsNoSlack = true;
+      await salvar(t);
+    }
     if (!t.ficha) {
       const mapa = await deps.mapa().catch(() => undefined);
       try {
@@ -618,13 +707,17 @@ export function criarTickets(deps: DependenciasDosTickets) {
         console.warn(`[tickets] ${t.chave} vai sem análise: ${(err as Error).message}`);
         t.ficha = fichaBasica(t);
       }
-      if (t.ficha.tipo === 'duvida') return duvidar(t, t.ficha.motivo ?? '', t.ficha.sugestao ?? '');
+      if (t.ficha.tipo === 'duvida') {
+        if (t.ficha.duvidaPara === 'solicitante' && !t.marcados) return perguntarIntencao(t);
+        // Numa marcação, a mensagem nem era para ele: decide em silêncio.
+        return duvidar(t, t.ficha.motivo ?? '', t.ficha.sugestao ?? '', !t.marcados && t.ficha.duvidaPara === 'equipe');
+      }
       if (t.ficha.tipo !== 'ticket') {
         let resultado: Ticket['resultado'] = 'ignorada';
         // Numa marcação, a pergunta foi feita a outra pessoa.
         if (t.ficha.tipo === 'pergunta' && !t.marcados) {
           const r = await perguntar({ texto: t.texto, nome: t.nome, conversa: t.conversa });
-          if (r.duvida) return duvidar(t, r.duvida, r.resposta);
+          if (r.duvida) return duvidar(t, r.duvida, r.resposta, true);
           await falar(t, r.resposta);
           resultado = 'respondida';
         }
@@ -667,6 +760,7 @@ export function criarTickets(deps: DependenciasDosTickets) {
         autor: t.nome.slice(0, 80),
         links: [t.hofos.url].filter(Boolean),
         imagens: await lerImagens(t.anexos),
+        ...(t.formulario ? { projeto: t.formulario.projeto } : {}),
       });
       await salvar(t);
       for (const c of t.complementos) if (c.comentado) await comentarNoCard(t, c);
@@ -677,6 +771,7 @@ export function criarTickets(deps: DependenciasDosTickets) {
       await salvar(t);
       await avisar(t, confirmar(f, tickets.size));
       await slack.reagir(t.canal, t.ts, true, 'white_check_mark').catch(() => undefined);
+      await mostrarSituacao(t).catch((err: Error) => console.error(`[tickets] ${t.chave}: situação fora da mensagem:`, err.message));
     }
     for (const c of t.complementos.filter((x) => !x.enviado)) {
       // Sem o modelo, guarda na tarefa: um comentário a mais é melhor do que perder um detalhe.
@@ -701,9 +796,19 @@ export function criarTickets(deps: DependenciasDosTickets) {
       // Guarda antes de mandar: se o Slack falhar, a próxima tentativa não escreve tudo de novo.
       t.pronto.texto ??= await contarQueFicouPronto(t);
       await salvar(t);
-      await avisar(t, t.pronto.texto);
+      await avisar(t, t.pronto.texto, { marcar: true });
       t.pronto.avisado = true;
       await salvar(t);
+      if (t.pronto.por === 'kanban' && !t.pronto.prints) {
+        t.pronto.prints = true;
+        await salvar(t);
+        const prints = await quadro.prints(t.card.numero).catch(() => []);
+        if (prints.length) {
+          await slack
+            .enviarArquivos(t.canal, t.thread ?? t.ts, prints, prints.length === 1 ? 'Print da solução' : 'Prints da solução')
+            .catch((err: Error) => console.error(`[tickets] ${t.chave}: prints da solução fora do Slack:`, err.message));
+        }
+      }
       if (t.pronto.por === 'kanban') {
         const { codigo } = t.hofos;
         const nota = `O card ${t.card.numero} do kanban foi concluído. Avisei quem pediu, na conversa do Slack:\n\n${citar(t.pronto.texto)}`;
@@ -761,7 +866,7 @@ export function criarTickets(deps: DependenciasDosTickets) {
     }
   }
 
-  /** A equipe não espera a resposta, mas quem pediu precisa ver a pergunta: ela vai para a thread do ticket. */
+  /** A equipe parou porque não sabe se entendeu o pedido: a pergunta vai para a thread, marcando quem pediu, com botões. */
   let levando = false;
   async function levarPerguntas(): Promise<void> {
     if (levando) return;
@@ -777,16 +882,26 @@ export function criarTickets(deps: DependenciasDosTickets) {
       if (t.estado !== 'registrado' || !t.card) continue;
       for (const p of quadro.perguntas(t.card.numero)) {
         if (t.perguntasAvisadas?.includes(p.id)) continue;
-        // O Slack corta mensagem longa: o fim, com o que a equipe está fazendo, precisa caber.
-        const pergunta = p.texto.length > 2_300 ? `${p.texto.slice(0, 2_300)}… (continua no card)` : p.texto;
-        const seguiu = (p.seguiuCom ?? 'a opção mais segura').slice(0, 700);
-        const fatos = `O pedido: ${t.ficha?.titulo ?? t.texto}\n\nA pergunta da equipe: ${p.texto}\n\nA equipe não parou. Enquanto a resposta não chega, seguiu com: ${seguiu}`;
+        // O Slack corta mensagem longa.
+        const pergunta = p.texto.length > 2_300 ? `${p.texto.slice(0, 2_300)}…` : p.texto;
+        const opcoes = p.opcoes.length ? `\n\nAs opções, que aparecem como botões embaixo da sua mensagem: ${p.opcoes.join('; ')}` : '';
+        const fatos = `O pedido: ${t.ficha?.titulo ?? t.texto}\n\nA pergunta da equipe: ${p.texto}${opcoes}`;
         const mensagem = await deps.redigir({ assunto: 'pergunta', nome: t.nome, fatos, ultimas: ultimas() }).catch((err: Error) => {
           console.warn(`[tickets] ${t.chave}: pergunta vai como a equipe escreveu: ${err.message}`);
-          return `A equipe ficou com uma dúvida no seu pedido:\n\n${pergunta}\n\nNinguém está parado. Enquanto isso, seguimos com: ${seguiu}\n\nResponde aqui na conversa quando puder.`;
+          return `O time precisa de uma resposta sua para seguir com o pedido:\n\n${pergunta}`;
         });
-        await avisar(t, t.card.url ? `${mensagem}\n\nOs detalhes estão no card: ${t.card.url}` : mensagem);
+        // Marca antes de falar: melhor faltar a pergunta no Slack (ela está no card) do que repetir.
         t.perguntasAvisadas = [...(t.perguntasAvisadas ?? []), p.id];
+        await salvar(t);
+        const { ts, texto } = await avisar(t, mensagem, {
+          marcar: true,
+          blocos: (texto) => [
+            secao(texto),
+            ...(p.opcoes.length ? [botoes('pergunta', p.opcoes, (i) => ({ t: t.chave, p: p.id, i }))] : []),
+            contexto(p.opcoes.length ? 'Escolha uma opção ou responda aqui na conversa.' : 'Responda aqui na conversa.'),
+          ],
+        });
+        if (ts) t.perguntasNoSlack = { ...(t.perguntasNoSlack ?? {}), [p.id]: { ts, texto } };
         await salvar(t);
       }
     }
@@ -846,9 +961,33 @@ export function criarTickets(deps: DependenciasDosTickets) {
       await conferirProntos().catch((err: Error) => console.error('[tickets] não consegui conferir o que ficou pronto:', err.message));
       await levarPerguntas().catch((err: Error) => console.error('[tickets] não consegui levar a pergunta para a thread:', err.message));
       for (const t of [...tickets.values()]) if (pendente(t) && t.proximaEm <= Date.now()) await processar(t);
+      for (const t of [...tickets.values()]) {
+        if (t.formulario && !ocupados.has(t.chave)) await mostrarSituacao(t).catch((err: Error) => console.error(`[tickets] ${t.chave}: situação fora da mensagem:`, err.message));
+      }
     },
 
-    async abrir(m: Pick<Ticket, 'canal' | 'ts' | 'nome' | 'texto' | 'arquivos' | 'thread' | 'marcados' | 'conversa'>): Promise<void> {
+    /** O formulário: o Estagiário posta o pedido no canal de tickets e cuida dele dali. */
+    async abrirDoFormulario(f: { usuario: string; nome: string; projeto: string; projetoNome: string; solicitacao: string; descricao: string; arquivos: ArquivoDoSlack[] }): Promise<{ canal: string; ts: string }> {
+      const canal = deps.canalDoFormulario;
+      if (!canal) throw new ErroDeAgente(503, 'sem_canal', 'falta o canal de tickets (ESTAGIARIO_TICKETS)');
+      const formulario = { projeto: f.projeto, projetoNome: f.projetoNome, solicitacao: f.solicitacao, descricao: f.descricao, situacao: 'recebido' as const };
+      const { texto, blocos } = mensagemDoTicket({ usuario: f.usuario, nome: f.nome, ...formulario }, 'recebido');
+      const ts = await slack.responder(canal, texto, undefined, blocos);
+      if (!ts) throw new Error('o Slack não devolveu a mensagem do ticket');
+      await this.abrir({
+        canal,
+        ts,
+        nome: f.nome,
+        usuario: f.usuario,
+        texto: `Projeto: ${f.projetoNome}\nSolicitação: ${f.solicitacao}\n\n${f.descricao}`,
+        arquivos: f.arquivos,
+        forcar: true,
+        formulario,
+      });
+      return { canal, ts };
+    },
+
+    async abrir(m: Pick<Ticket, 'canal' | 'ts' | 'nome' | 'texto' | 'arquivos' | 'thread' | 'marcados' | 'conversa' | 'usuario' | 'forcar' | 'formulario'>): Promise<void> {
       const chave = `${m.canal}:${m.ts}`;
       if (tickets.has(chave)) return;
       const t: Ticket = { ...m, chave, criadoEm: new Date().toISOString(), estado: 'aberto', tentativas: 0, proximaEm: 0, complementos: [] };
@@ -949,6 +1088,80 @@ export function criarTickets(deps: DependenciasDosTickets) {
       linhas.sort((a, b) => b.em.localeCompare(a.em));
       // Dúvida nunca sai da tela por causa do limite.
       return [...linhas.filter((l) => l.situacao === 'duvida'), ...linhas.filter((l) => l.situacao !== 'duvida').slice(0, 150)];
+    },
+
+    /** Clicaram num botão de quando ele não entendeu o que a pessoa queria. */
+    async intencao(chave: string, acao: Acao, quem: string): Promise<void> {
+      const t = tickets.get(chave);
+      const pergunta = t?.perguntouIntencao;
+      if (!t || !pergunta || t.estado !== 'duvida' || ocupados.has(chave)) return;
+      delete t.perguntouIntencao;
+      await salvar(t);
+      const rotulo = INTENCOES.find((i) => i.acao === acao)?.rotulo ?? acao;
+      if (pergunta.ts) await slack.atualizar(t.canal, pergunta.ts, pergunta.texto, perguntaRespondida(pergunta.texto, quem, rotulo)).catch((err: Error) => console.error('[tickets] não troquei os botões:', err.message));
+      if (acao === 'responder') {
+        const r = await perguntar({ texto: t.texto, nome: t.nome, conversa: t.conversa });
+        if (r.duvida) return duvidar(t, r.duvida, r.resposta, true);
+        return this.decidir(chave, 'responder', r.resposta);
+      }
+      await this.decidir(chave, acao, '');
+      if (acao === 'ignorar') await falar(t, 'Combinado, não vou registrar nada. Se precisar, é só me chamar.').catch(() => undefined);
+    },
+
+    /** Responderam por escrito a pergunta dele sobre o que queriam: ele relê tudo com a resposta. */
+    async esclarecer(raiz: string, c: Pick<Complemento, 'ts' | 'nome' | 'texto' | 'arquivos'>): Promise<boolean> {
+      const t = [...tickets.values()].find((x) => `${x.canal}:${x.thread ?? x.ts}` === raiz && x.estado === 'duvida' && x.perguntouIntencao);
+      if (!t || ocupados.has(t.chave)) return false;
+      const pergunta = t.perguntouIntencao as NonNullable<Ticket['perguntouIntencao']>;
+      if (pergunta.ts) await slack.atualizar(t.canal, pergunta.ts, pergunta.texto, [secao(pergunta.texto), contexto(`${escapar(c.nome)} respondeu na conversa.`)]).catch(() => undefined);
+      Object.assign(t, {
+        estado: 'aberto',
+        ficha: undefined,
+        duvida: undefined,
+        perguntouIntencao: undefined,
+        conversa: [...(t.conversa ?? []), `${t.nome}: ${t.texto}`, `Estagiário: ${pergunta.texto}`],
+        texto: c.texto,
+        arquivos: [...t.arquivos, ...c.arquivos],
+        anexos: undefined,
+        tentativas: 0,
+        proximaEm: 0,
+      });
+      await salvar(t);
+      await processar(t);
+      return true;
+    },
+
+    /** Clicaram numa opção da pergunta da equipe: vale como a resposta, e o card continua. */
+    async escolher(chave: string, perguntaId: string, i: number, quem: string): Promise<void> {
+      const t = tickets.get(chave);
+      if (!t?.card) return;
+      const p = quadro.perguntas(t.card.numero).find((x) => x.id === perguntaId);
+      const opcao = p?.opcoes[i];
+      // Já respondida (outro clique, ou alguém escreveu): a mensagem fica como está.
+      if (!p || !opcao) return;
+      await quadro.comentar(t.card.numero, { autor: quem, texto: opcao, imagens: [], pergunta: perguntaId });
+      const naThread = t.perguntasNoSlack?.[perguntaId];
+      if (naThread) await slack.atualizar(t.canal, naThread.ts, naThread.texto, perguntaRespondida(naThread.texto, quem, opcao)).catch((err: Error) => console.error('[tickets] não troquei os botões:', err.message));
+      const codigo = t.hofos?.codigo;
+      if (codigo) {
+        const nota = `**${quem}** respondeu no Slack à pergunta da equipe:\n\n${citar(p.texto)}\n\n**Resposta:** ${opcao}`;
+        await deps.hofos((chamar) => chamar('comentar_task', { ref: codigo, texto: nota })).catch((err: Error) => console.error(`[tickets] ${codigo} sem a resposta:`, err.message));
+      }
+    },
+
+    /** Os tickets de uma pessoa, para a aba Início do app. */
+    doUsuario(usuario: string): TicketNaLista[] {
+      return [...tickets.values()]
+        .filter((t) => t.usuario === usuario && ['aberto', 'registrado', 'desistiu'].includes(t.estado))
+        .sort((a, b) => b.criadoEm.localeCompare(a.criadoEm))
+        .slice(0, 40)
+        .map((t) => ({
+          titulo: t.formulario?.solicitacao ?? t.ficha?.titulo ?? (t.texto.split('\n')[0].slice(0, 100) || 'Pedido'),
+          situacao: t.formulario?.situacao ?? (t.pronto?.avisado ? 'pronto' : t.estado === 'desistiu' ? 'falhou' : t.card ? situacaoDoCard(quadro.situacao(t.card.numero), false) : 'recebido'),
+          projeto: t.formulario?.projetoNome,
+          link: t.link,
+          em: t.criadoEm,
+        }));
     },
 
     codigo: (raiz: string) => daThread(raiz)?.hofos?.codigo,

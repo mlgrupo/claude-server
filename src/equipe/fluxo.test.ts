@@ -276,6 +276,39 @@ test('resposta durante a etapa que perguntou entra na mesma sessão', async () =
   assert.equal(chamadas.filter((c) => c.chave === 'missao').length, 2, 'a resposta não faz o card voltar depois');
 });
 
+test('dúvida sobre o pedido: o card espera quem pediu e continua da mesma conversa', async () => {
+  chamadas.length = 0;
+  const perguntarAQuemPediu = (p: Pedido) => {
+    loja.comentar(p.ctx.card, { autor: p.ctx.autor, papel: p.ctx.papel, tipo: 'pergunta', texto: 'Na tela de vendas ou na de contatos?', opcoes: ['Vendas', 'Contatos'], para: 'solicitante', chave: p.ctx.chave });
+    p.ctx.esperando = true;
+  };
+  roteiro = (p) => (p.ctx.chave === 'missao' && !p.sessao ? perguntarAQuemPediu(p) : caminhoFeliz(p));
+  const card = novoCard('Pedido ambíguo');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.estado === 'esperando', 'esperando quem pediu');
+  const [pergunta] = loja.perguntasAbertas(card);
+  assert.deepEqual([pergunta.para, pergunta.opcoes, card.execucoes.at(-1)?.status], ['solicitante', ['Vendas', 'Contatos'], 'pergunta']);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(chamadas.length, 1, 'ninguém trabalha enquanto espera');
+  // A opção clicada responde só a pergunta dela: a técnica continua aberta.
+  const tecnica = loja.comentar(card, { autor: 'Orquestrador 1', papel: 'orquestrador', tipo: 'pergunta', texto: 'Índice ou cache?', opcoes: ['Índice', 'Cache'], seguiuCom: 'índice', chave: 'missao' });
+  fluxo.comentarComoPessoa(card, 'Vendas', [], { autor: 'Leidi', pergunta: pergunta.id });
+  assert.deepEqual(loja.perguntasAbertas(card).map((p) => p.id), [tecnica.id]);
+  await ate(() => card.coluna === 'aprovacao', 'aprovação depois da resposta');
+  assert.ok(chamadas[1].sessao, 'continua a mesma sessão');
+  assert.match(chamadas[1].prompt, /vendas ou na de contatos[\s\S]*Vendas/);
+
+  // Mandou seguir sem responder: o Orquestrador escolhe sozinho.
+  chamadas.length = 0;
+  const outro = novoCard('Outro ambíguo');
+  fluxo.moverCard(outro, 'orquestrador');
+  await ate(() => outro.estado === 'esperando', 'esperando de novo');
+  fluxo.comentarComoPessoa(outro, 'Pode seguir assim.', [], { confirma: true });
+  await ate(() => outro.coluna === 'aprovacao', 'seguiu sem a resposta');
+  assert.match(chamadas[1].prompt, /preferiu não responder/);
+  roteiro = caminhoFeliz;
+});
+
 test('resposta atrasada: o Orquestrador confere, e o trabalho continua ou muda', async () => {
   chamadas.length = 0;
   let travar = true;

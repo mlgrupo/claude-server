@@ -37,9 +37,12 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   await quadro.comentar(numero, { autor: 'Eros', texto: 'é no celular', imagens: [] });
   assert.equal(card.comentarios[1].texto, 'é no celular');
 
-  // Com pergunta da equipe em aberto, o que escreverem na thread é a resposta.
-  loja.comentar(card, { autor: 'Orquestrador', papel: 'orquestrador', tipo: 'pergunta', texto: 'Qual tela?', seguiuCom: 'a do dia', chave: 'missao' });
-  assert.deepEqual(quadro.perguntas(numero).map((p) => [p.texto, p.seguiuCom]), [['Qual tela?', 'a do dia']]);
+  // A pergunta técnica fica no kanban; a do pedido vai para quem pediu, com as opções.
+  loja.comentar(card, { autor: 'Backend', papel: 'backend', tipo: 'pergunta', texto: 'Índice novo ou cache?', seguiuCom: 'índice', chave: 's1' });
+  loja.comentar(card, { autor: 'Orquestrador', papel: 'orquestrador', tipo: 'pergunta', texto: 'Qual tela?', opcoes: ['A do dia', 'A do mês'], para: 'solicitante', chave: 'missao' });
+  assert.deepEqual(quadro.perguntas(numero).map((p) => [p.texto, p.opcoes]), [['Qual tela?', ['A do dia', 'A do mês']]]);
+  assert.deepEqual(quadro.situacao(numero), { coluna: 'backlog', estado: 'parado' });
+  // O que escreverem na thread é a resposta.
   await quadro.comentar(numero, { autor: 'Leidi', texto: 'a do mês', imagens: [] });
   assert.deepEqual([card.comentarios.at(-1)?.tipo, card.comentarios.at(-1)?.autor, quadro.perguntas(numero).length], ['resposta', 'Leidi', 0]);
 
@@ -54,8 +57,12 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   card.entrega.repos[0].principal = 'abc';
   assert.equal(quadro.concluido(numero), true);
   assert.match(quadro.entregue(numero), /A agenda abre no celular\.[\s\S]*acabou de ser publicada/);
+  // Os prints da solução são os do Tester.
+  loja.comentar(card, { autor: 'Tester 1', papel: 'tester', tipo: 'print', texto: 'filtro', prints: [await loja.guardarPrint(card, PNG, 'Filtro: por mês')] });
+  assert.deepEqual((await quadro.prints(numero)).map((p) => [p.nome, p.conteudo.length]), [['Filtro por mês.png', PNG.length]]);
   loja.apagarCard(card);
   assert.equal(quadro.concluido(numero), undefined);
+  assert.equal(quadro.situacao(numero), undefined);
   await quadro.comentar(numero, { autor: 'Eros', texto: 'card apagado não derruba nada', imagens: [] });
   await assert.rejects(quadroDoServidor('outro').enviar(ticket), /projeto "outro" não existe/);
 });
