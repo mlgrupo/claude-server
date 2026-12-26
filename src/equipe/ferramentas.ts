@@ -1,7 +1,7 @@
 // =============================================================================
 // O que cada agente usa para falar com o kanban (servidor MCP dentro do
 // processo). As ferramentas de entrega conferem o trabalho antes de aceitar:
-// sem print não há aprovação, sem commit não há entrega.
+// tela que mudou precisa de print, sem commit não há entrega.
 // =============================================================================
 
 import fs from 'node:fs/promises';
@@ -10,8 +10,8 @@ import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { comentar, guardarPrint, perguntasAbertas } from './loja.js';
 import { registrarDecisao } from './memoria.js';
-import { pendencias } from './repos.js';
-import { ErroDaEquipe, type Card, type CriterioTestado, type PapelDev, type Papel, type Projeto } from './tipos.js';
+import { imagensNovas, pendencias } from './repos.js';
+import { ErroDaEquipe, RISCOS, type Card, type CriterioTestado, type PapelDev, type Papel, type Projeto, type Risco } from './tipos.js';
 
 export interface SubtarefaPlanejada {
   papel: PapelDev;
@@ -31,9 +31,9 @@ export interface Problema {
 
 export type Resultado =
   | { tipo: 'manter'; resumo: string }
-  | { tipo: 'missao'; resumo: string; analise: string; criterios: string[]; planoDeTeste: string[]; subtarefas: SubtarefaPlanejada[] }
+  | { tipo: 'missao'; resumo: string; analise: string; criterios: string[]; planoDeTeste: string[]; subtarefas: SubtarefaPlanejada[]; risco?: Risco; motivoDoRisco?: string }
   | { tipo: 'tarefa'; resumo: string }
-  | { tipo: 'veredito'; aprovado: boolean; resumo: string; criterios: CriterioTestado[]; problemas: Problema[] }
+  | { tipo: 'veredito'; aprovado: boolean; resumo: string; criterios: CriterioTestado[]; problemas: Problema[]; mudouTela?: boolean }
   | { tipo: 'ambiente'; situacao: 'pronto' | 'parcial'; resumo: string; mapa: string; roteiro: string };
 
 /** O que uma execução produz; o fluxo lê depois que o agente termina. */
@@ -69,11 +69,27 @@ function reposInvalidos(projeto: Projeto, repos: string[]): string[] {
   return repos.filter((r) => !projeto.repos.some((x) => x.nome === r));
 }
 
+/** Print é para mostrar o que mudou na tela, não para provar cada passo. Conta por etapa. */
+export const LIMITE_DE_PRINTS: Record<Papel, number> = { orquestrador: 0, backend: 0, frontend: 1, tester: 3 };
+const PRINTS_DO_AMBIENTE = 2;
+
+export function limiteDePrints(ctx: Pick<Contexto, 'papel' | 'chave'>): number {
+  return ctx.chave === 'ambiente' ? PRINTS_DO_AMBIENTE : LIMITE_DE_PRINTS[ctx.papel];
+}
+
 /** Prints anexados por este papel desde que a etapa começou. */
 export function printsDaEtapa(ctx: Contexto): number {
   return ctx.card.comentarios
     .filter((c) => c.papel === ctx.papel && c.em >= ctx.inicio)
     .reduce((n, c) => n + (c.prints?.length ?? 0), 0);
+}
+
+/** Imagem de teste em commit só pesa o repositório. Avisa uma vez: a que o card pediu pode ficar. */
+async function imagemDemais(ctx: Contexto): Promise<string | undefined> {
+  const imagens = await imagensNovas(ctx.projeto, ctx.card);
+  return imagens.length
+    ? `O seu trabalho põe imagens no repositório que parecem prints: ${imagens.slice(0, 10).join(', ')}. Tire do commit, e da documentação que aponta para elas. Se o card pediu exatamente essas imagens, entregue de novo igual.`
+    : undefined;
 }
 
 async function faltaCommit(ctx: Contexto): Promise<string | undefined> {
@@ -100,7 +116,7 @@ export function conferirMissao(projeto: Projeto, r: Extract<Resultado, { tipo: '
 export function conferirVeredito(card: Card, projeto: Projeto, r: Extract<Resultado, { tipo: 'veredito' }>, prints: number): string | undefined {
   const esperados = card.missao?.criterios.length ?? 0;
   if (r.criterios.length !== esperados) return `A missão tem ${esperados} critérios e você avaliou ${r.criterios.length}. Mande um resultado para cada um, na ordem.`;
-  if (!prints) return 'Nenhum print anexado nesta rodada. Anexe com anexar_print a prova de cada critério antes de entregar.';
+  if (r.mudouTela && !prints) return 'Você disse que a tela mudou, mas não anexou nenhum print. Anexe com anexar_print a tela que mudou, com uma legenda que diga o que mudou.';
   if (r.aprovado) {
     const falhos = r.criterios.flatMap((c, i) => (c.ok ? [] : [i + 1]));
     if (falhos.length) return `Você aprovou, mas marcou como falho: ${falhos.join(', ')}. Reprove ou corrija a avaliação.`;
@@ -110,6 +126,12 @@ export function conferirVeredito(card: Card, projeto: Projeto, r: Extract<Result
   if (!r.problemas.length) return 'Para reprovar, descreva pelo menos um problema para o dev consertar.';
   const ruins = r.problemas.flatMap((p) => reposInvalidos(projeto, p.repos));
   return ruins.length ? `Repositório inexistente: ${ruins.join(', ')}. Válidos: ${projeto.repos.map((x) => x.nome).join(', ')}` : undefined;
+}
+
+/** Houve trabalho de tela, e o Tester diz que nada mudou à vista: pode ser verdade, mas vale conferir uma vez. */
+export function telaSemPrint(card: Pick<Card, 'subtarefas'>, r: Extract<Resultado, { tipo: 'veredito' }>): string | undefined {
+  if (!r.aprovado || r.mudouTela || !card.subtarefas.some((s) => s.papel === 'frontend')) return undefined;
+  return 'Houve trabalho de frontend neste card e você marcou mudou_tela como false. Se alguém que usa o sistema vai ver algo diferente, anexe um print da tela que mudou e marque true. Se nada muda à vista, entregue de novo igual.';
 }
 
 /** Frontend esperando backend (ou o contrário) em outro repositório: quase sempre dá para andar junto, com o contrato escrito. */
@@ -148,13 +170,16 @@ export function servidorDoKanban(ctx: Contexto) {
     ),
     tool(
       'anexar_print',
-      'Anexa uma imagem (PNG, JPEG, WebP) ao card como prova do que foi feito. Abra a imagem antes para conferir o que ela mostra.',
+      'Anexa ao card uma imagem (PNG, JPEG, WebP) de uma tela que MUDOU. Uma por tela, já no resultado final: nada de print de passo, de terminal ou de tela igual a antes. Abra a imagem antes para conferir o que ela mostra.',
       {
         caminho: texto(1000).describe('Caminho do arquivo da imagem'),
-        legenda: texto(300).describe('O que o print prova, em uma frase'),
+        legenda: texto(300).describe('O que mudou nesta tela, em uma frase simples: quem pediu lê isto no Slack'),
       },
       (a) =>
         seguro(async () => {
+          const limite = limiteDePrints(ctx);
+          if (!limite) return recusa('O seu papel não anexa print: conte o resultado em texto.');
+          if (printsDaEtapa(ctx) >= limite) return recusa(`Já são ${limite} ${limite === 1 ? 'print' : 'prints'} nesta etapa, e é o limite. O resto, conte em texto.`);
           const conteudo = await fs.readFile(path.resolve(ctx.pasta, a.caminho));
           const print = await guardarPrint(ctx.card, conteudo, a.legenda);
           comentar(ctx.card, { autor: ctx.autor, papel: ctx.papel, tipo: 'print', texto: a.legenda, prints: [print] });
@@ -197,6 +222,10 @@ export function servidorDoKanban(ctx: Contexto) {
       analise: texto(20_000).describe('Como funciona hoje, onde mexer (arquivos e funções) e os riscos'),
       criterios: z.array(texto(600)).min(1).max(15).describe('Critérios de aceite verificáveis'),
       plano_de_teste: z.array(texto(1000)).min(1).max(25),
+      risco: z
+        .enum(RISCOS)
+        .describe('baixo: texto, estilo ou ajuste pequeno e isolado, fácil de desfazer. alto: banco de dados, login, permissão, dinheiro, mensagem para cliente, apagar dados ou mexer em muitos lugares. normal: o resto. Na dúvida, o maior.'),
+      motivo_do_risco: texto(400).describe('Por que esse risco, em uma frase simples'),
       subtarefas: z
         .array(
           z.object({
@@ -218,6 +247,8 @@ export function servidorDoKanban(ctx: Contexto) {
           analise: a.analise,
           criterios: a.criterios,
           planoDeTeste: a.plano_de_teste,
+          risco: a.risco,
+          motivoDoRisco: a.motivo_do_risco,
           subtarefas: a.subtarefas.map(({ depende_de, ...s }) => ({ ...s, dependeDe: depende_de })),
         };
         const problema = conferirMissao(ctx.projeto, r) ?? (await faltaCommit(ctx));
@@ -243,6 +274,7 @@ export function servidorDoKanban(ctx: Contexto) {
       }),
   );
 
+  let avisouDaImagem = false;
   const tarefa = tool(
     'entregar_tarefa',
     'Entrega a sua subtarefa, com tudo em commit. Encerra a sua etapa.',
@@ -251,17 +283,24 @@ export function servidorDoKanban(ctx: Contexto) {
       seguro(async () => {
         const problema = await faltaCommit(ctx);
         if (problema) return recusa(problema);
+        const imagem = avisouDaImagem ? undefined : await imagemDemais(ctx);
+        if (imagem) {
+          avisouDaImagem = true;
+          return recusa(imagem);
+        }
         ctx.resultado = { tipo: 'tarefa', resumo: a.resumo };
         return ok(ENTREGUE);
       }),
   );
 
+  let avisouDaTela = false;
   const veredito = tool(
     'entregar_veredito',
     'Entrega o resultado dos testes: aprova o card ou devolve para os devs. Encerra a sua etapa.',
     {
       aprovado: z.boolean(),
       resumo: texto(4000).describe('O que foi testado e o resultado, em linguagem simples'),
+      mudou_tela: z.boolean().describe('true se quem usa o sistema vai ver algo diferente em alguma tela'),
       criterios: z.array(z.object({ ok: z.boolean(), evidencia: texto(1500).describe('O que você viu') })).describe('Um por critério de aceite, na mesma ordem'),
       problemas: z
         .array(
@@ -283,9 +322,15 @@ export function servidorDoKanban(ctx: Contexto) {
           resumo: a.resumo,
           criterios: a.criterios.map((c, i) => ({ ...c, criterio: ctx.card.missao?.criterios[i] ?? `Critério ${i + 1}` })),
           problemas: a.problemas,
+          mudouTela: a.mudou_tela,
         };
         const problema = conferirVeredito(ctx.card, ctx.projeto, r, printsDaEtapa(ctx)) ?? (await faltaCommit(ctx));
         if (problema) return recusa(problema);
+        const tela = avisouDaTela ? undefined : telaSemPrint(ctx.card, r);
+        if (tela) {
+          avisouDaTela = true;
+          return recusa(tela);
+        }
         ctx.resultado = r;
         return ok(ENTREGUE);
       }),

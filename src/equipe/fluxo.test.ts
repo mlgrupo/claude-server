@@ -9,7 +9,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 
 // O config lê o ambiente ao ser importado: tudo aponta para uma pasta descartável.
-const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-equipe-test-'));
+// No Windows, os caminhos entram em URL e em script de shell: barra normal serve nos dois.
+const raiz = (await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-equipe-test-'))).replaceAll('\\', '/');
 Object.assign(process.env, {
   DATA_DIR: path.join(raiz, 'data'),
   APP_PASSWORD: 'senha-de-teste-123',
@@ -714,13 +715,14 @@ test('links de repositório perigosos são recusados', () => {
   assert.equal(loja.validarUrlDoRepo('git@github.com:org/app.git'), 'git@github.com:org/app.git');
 });
 
-test('o Tester não aprova sem print nem com critério falho', () => {
+test('o Tester só precisa de print quando a tela mudou, e não aprova com critério falho', () => {
   const projeto = loja.obterProjeto('crm');
   const card = { missao: { criterios: ['a', 'b'] } } as unknown as Card;
-  const r = (aprovado: boolean, oks: boolean[], problemas: any[] = []) => ({ tipo: 'veredito' as const, aprovado, resumo: '', criterios: oks.map((ok) => ({ criterio: '', ok, evidencia: '' })), problemas });
-  assert.match(conferirVeredito(card, projeto, r(true, [true, true]), 0) ?? '', /print/);
+  const r = (aprovado: boolean, oks: boolean[], problemas: any[] = [], mudouTela = false) => ({ tipo: 'veredito' as const, aprovado, resumo: '', mudouTela, criterios: oks.map((ok) => ({ criterio: '', ok, evidencia: '' })), problemas });
+  assert.match(conferirVeredito(card, projeto, r(true, [true, true], [], true), 0) ?? '', /print/);
+  assert.equal(conferirVeredito(card, projeto, r(true, [true, true]), 0), undefined);
   assert.match(conferirVeredito(card, projeto, r(true, [true]), 1) ?? '', /2 critérios/);
   assert.match(conferirVeredito(card, projeto, r(true, [true, false]), 1) ?? '', /falho: 2/);
   assert.match(conferirVeredito(card, projeto, r(false, [true, false]), 1) ?? '', /pelo menos um problema/);
-  assert.equal(conferirVeredito(card, projeto, r(true, [true, true]), 2), undefined);
+  assert.equal(conferirVeredito(card, projeto, r(true, [true, true], [], true), 2), undefined);
 });

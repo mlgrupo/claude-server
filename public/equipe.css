@@ -109,6 +109,7 @@
 .move { display: flex; align-items: center; gap: 8px; font-size: .94rem; color: var(--ink-2); }
 .banner { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--sunk); font-size: .95rem; overflow-wrap: anywhere; }
 .banner p { margin: 2px 0 0; }
+.banner a { color: inherit; }
 .banner.ask { background: var(--saffron-wash); color: var(--saffron-ink); }
 .banner.ask .row { margin-top: 10px; }
 .banner.ask .btn-line { border-color: currentColor; color: inherit; }
@@ -389,3 +390,13 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 8
   .hook-log li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .team-toast { bottom: calc(80px + var(--base)); }
 }
+
+/* Autonomia do projeto e risco do card */
+fieldset .field { width: 100%; }
+.rotinas-titulo { margin: 6px 0 0; font-size: .95rem; font-weight: 600; }
+.rotinas { display: grid; gap: 4px; }
+.rotina { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; cursor: pointer; }
+.rotina input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--ink); }
+.rotina small { display: block; font-size: .88rem; color: var(--ink-2); }
+.risco { margin: 0 0 14px; color: var(--ink-2); }
+.risco-alto b { color: var(--crimson); }

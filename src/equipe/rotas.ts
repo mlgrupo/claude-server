@@ -4,7 +4,9 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { linkAssinadoValido } from '../auth.js';
 import {
+  aceitarPublicacao,
   comentarComoPessoa,
+  desfazerPublicacao,
   despachar,
   moverCard,
   ouvirAoVivo,
@@ -141,6 +143,16 @@ export function rotasDaEquipe(): Router {
       ...(typeof b.pergunta === 'string' ? { pergunta: b.pergunta } : {}),
     });
     res.status(201).json(c);
+  }));
+  r.post('/cards/:id/desfazer', rota((req, res) => {
+    const c = card(req);
+    desfazerPublicacao(c, 'Uma pessoa pediu para desfazer.', 'Você');
+    res.status(202).json(c);
+  }));
+  r.post('/cards/:id/publicacao-ok', rota((req, res) => {
+    const c = card(req);
+    aceitarPublicacao(c);
+    res.json(c);
   }));
   r.post('/cards/:id/parar', rota((req, res) => {
     const c = card(req);

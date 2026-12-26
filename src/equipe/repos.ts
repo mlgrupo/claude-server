@@ -212,6 +212,44 @@ export async function pendencias(projeto: Projeto, card: Card): Promise<string[]
   return saida;
 }
 
+/** O que o card mudou em cada repositório, contra a branch principal. */
+async function diferenca(projeto: Projeto, card: Card, ...opcoes: string[]): Promise<Array<{ repo: string; linhas: string[] }>> {
+  const saida: Array<{ repo: string; linhas: string[] }> = [];
+  for (const repo of projeto.repos) {
+    const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
+    if (!existsSync(arvore)) continue;
+    const alvo = await branchPadrao(pastaBase(projeto, repo), repo);
+    const texto = await git(arvore, '-c', 'core.quotePath=false', 'diff', ...opcoes, `origin/${alvo}...HEAD`);
+    saida.push({ repo: repo.nome, linhas: texto.split('\n').filter(Boolean) });
+  }
+  return saida;
+}
+
+const IMAGEM = /\.(png|jpe?g|webp|gif)$/i;
+const PASTA_DE_TEXTO = /(^|\/)(docs?|documentacao|cerebro|changelogs?|evidencias?|prints?|screenshots?)\//i;
+const NOME_DE_PRINT = /(print|screen-?shot|captura|evidencia)/i;
+
+/** Imagens que o card criou e que parecem print de teste, e não parte do produto. */
+export async function imagensNovas(projeto: Projeto, card: Card): Promise<string[]> {
+  const novas = await diferenca(projeto, card, '--name-only', '--diff-filter=A');
+  return novas.flatMap(({ repo, linhas }) => linhas.filter((l) => IMAGEM.test(l) && (PASTA_DE_TEXTO.test(l) || NOME_DE_PRINT.test(path.posix.basename(l)))).map((l) => `${repo}/${l}`));
+}
+
+/** Arquivos e linhas que o card mudou, para saber se é pequeno o bastante para publicar sozinho. */
+export async function tamanhoDaMudanca(projeto: Projeto, card: Card): Promise<{ arquivos: string[]; linhas: number }> {
+  const arquivos: string[] = [];
+  let linhas = 0;
+  for (const d of await diferenca(projeto, card, '--numstat', '--no-renames')) {
+    for (const l of d.linhas) {
+      const [mais, menos, ...nome] = l.split('\t');
+      arquivos.push(`${d.repo}/${nome.join('\t')}`);
+      // Arquivo binário vem com "-": não dá para saber o tamanho, então conta como grande.
+      linhas += mais === '-' ? 1_000 : Number(mais) + Number(menos);
+    }
+  }
+  return { arquivos, linhas };
+}
+
 const noGitHub = (repo: Repo) => repo.url.startsWith('https://github.com/') || repo.url.startsWith('git@github.com:');
 
 /**
@@ -290,8 +328,10 @@ export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSi
         });
         for (const p of prontos) {
           const sha = await git(p.arvore, 'rev-parse', 'HEAD');
+          const antes = await git(p.arvore, 'rev-parse', `origin/${p.alvo}`);
           await empurrar(p.arvore, p.item.nome, p.alvo, destino(p), signal);
           p.item.principal = sha;
+          p.item.antes = antes;
           delete p.item.aviso;
           // Com os mesmos commits, o GitHub marca o pull request como aceito sozinho.
           const noPr = await git(p.arvore, 'rev-parse', `refs/remotes/origin/${card.entrega!.branch}`).catch(() => '');
@@ -345,6 +385,107 @@ async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: s
   }
   if (!Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`))) item.principal = await git(arvore, 'rev-parse', 'HEAD');
 }
+
+/** O que dá para desfazer: só o que o próprio sistema pôs na branch principal. */
+export const daParaDesfazer = (card: Pick<Card, 'entrega'>): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.principal && r.antes);
+
+/** Mudou o banco? Voltar o código não volta os dados, então quem decide é uma pessoa. */
+export async function mexeuNoBanco(projeto: Projeto, card: Card): Promise<boolean> {
+  for (const item of daParaDesfazer(card)) {
+    const repo = projeto.repos.find((r) => r.nome === item.nome);
+    if (!repo) continue;
+    const arquivos = await git(pastaBase(projeto, repo), 'diff', '--name-only', item.antes!, item.principal!);
+    if (/(^|\/)(migrations?|migracoes)\/|\.sql$|schema\.prisma$/im.test(arquivos)) return true;
+  }
+  return false;
+}
+
+/**
+ * Tira o trabalho do card da branch principal com um commit que o desfaz (sem reescrever
+ * a história), passando pelas travas do repositório. Na branch do card o trabalho
+ * continua inteiro, para os devs consertarem e publicarem de novo.
+ */
+export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string, signal: AbortSignal): Promise<string[]> {
+  return emFila(`principal:${projeto.id}`, async () => {
+    await prepararPasta(projeto, card);
+    const feitos: string[] = [];
+    const branch = card.entrega!.branch;
+    // Do último publicado para o primeiro: quem usa sai antes de quem é usado.
+    for (const item of daParaDesfazer(card).reverse()) {
+      const repo = projeto.repos.find((r) => r.nome === item.nome);
+      if (!repo) throw new ErroDaEquipe(409, `o repositório ${item.nome} saiu do projeto`);
+      const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
+      const alvo = item.alvo ?? (await branchPadrao(pastaBase(projeto, repo), repo));
+      const doCard = `${item.antes}..${item.principal}`;
+      const voltar = () => git(arvore, 'reset', '--hard', `origin/${alvo}`).catch(() => undefined);
+      for (let tentativa = 1; ; tentativa++) {
+        await buscarDoGitHub(projeto, arvore);
+        if (!(await deuCerto(arvore, 'merge-base', '--is-ancestor', item.principal!, `origin/${alvo}`))) throw new ErroDaEquipe(409, `o trabalho deste card não está mais na ${alvo} de ${item.nome}`);
+        await git(arvore, 'checkout', '-q', '-f', '-B', branch, `origin/${alvo}`);
+        try {
+          await git(arvore, 'revert', '--no-commit', doCard);
+        } catch (err) {
+          await git(arvore, 'revert', '--abort').catch(() => undefined);
+          await voltar();
+          throw new ErroDaEquipe(409, `outra mudança veio depois, nos mesmos trechos de ${item.nome}, e não dá para desfazer sem alguém olhar (${(err as Error).message.slice(0, 200)})`);
+        }
+        // Sem diferença: uma tentativa anterior já desfez e caiu antes de anotar.
+        if (!(await deuCerto(arvore, 'diff', '--cached', '--quiet'))) {
+          try {
+            await git(arvore, 'commit', '-m', `Desfaz #${card.numero}: ${card.titulo}`, '-m', motivo.slice(0, 1_000));
+            await instalarDependencias(arvore, signal);
+            await empurrar(arvore, item.nome, alvo, ['origin', `HEAD:refs/heads/${alvo}`], signal);
+          } catch (err) {
+            await voltar();
+            if (err instanceof AlvoAndou && tentativa < MAX_TENTATIVAS) continue;
+            throw err;
+          }
+        }
+        break;
+      }
+      // O trabalho volta para a branch do card, em cima do que ficou na principal.
+      await git(arvore, 'cherry-pick', '--no-commit', doCard);
+      // Sem as travas do commit: é código que já passou por elas, e elas rodam de novo na próxima publicação.
+      await git(arvore, '-c', 'core.hooksPath=/dev/null', 'commit', '-m', `Refaz #${card.numero}: ${card.titulo}`);
+      delete item.principal;
+      delete item.antes;
+      delete item.pr;
+      feitos.push(item.nome);
+    }
+    return feitos;
+  });
+}
+
+export interface SinaisDoGitHub {
+  /** Conferências que falharam (testes, deploy). */
+  ruins: string[];
+  andando: number;
+  total: number;
+}
+
+/** Os testes e o deploy que o GitHub mostra ao lado de um commit. Undefined: não é do GitHub, ou não deu para ler. */
+export async function sinaisDoGitHub(projeto: Projeto, nome: string, sha: string): Promise<SinaisDoGitHub | undefined> {
+  const repo = projeto.repos.find((r) => r.nome === nome);
+  const dono = repo && noGitHub(repo) ? repo.url.replace(/^(https:\/\/github\.com\/|git@github\.com:)/, '').replace(/\.git$/, '') : undefined;
+  if (!repo || !dono) return undefined;
+  const base = pastaBase(projeto, repo);
+  const ler = async (caminho: string, jq: string) => JSON.parse(await rodar('gh', ['api', `repos/${dono}/commits/${sha}/${caminho}`, '--jq', jq], base, { limiteMs: 30_000 })) as Array<[string, string]>;
+  try {
+    const testes = await ler('check-runs?per_page=100', '[.check_runs[] | [.name, (.conclusion // "andando")]]');
+    const avisos = await ler('status?per_page=100', '[.statuses[] | [.context, .state]]');
+    const todos = [...testes, ...avisos];
+    return {
+      ruins: [...new Set(todos.filter(([, s]) => ['failure', 'timed_out', 'startup_failure', 'error'].includes(s)).map(([n]) => n))],
+      andando: todos.filter(([, s]) => ['andando', 'pending'].includes(s)).length,
+      total: todos.length,
+    };
+  } catch (err) {
+    console.warn(`[equipe] não li os testes de ${nome} no GitHub: ${(err as Error).message.slice(0, 200)}`);
+    return undefined;
+  }
+}
+
+export const temGitHub = (projeto: Projeto, nome: string) => projeto.repos.some((r) => r.nome === nome && noGitHub(r));
 
 /** A pasta do card foi refeita (ele já tinha sido concluído): as travas precisam das dependências. O npm só grava esse arquivo no fim da instalação. */
 async function instalarDependencias(arvore: string, signal: AbortSignal): Promise<void> {

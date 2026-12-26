@@ -84,6 +84,13 @@ export const config = {
   estagiarioCanais: lista(env('ESTAGIARIO_CANAIS')),
   /** Resumo em dia útil: "<id do canal>@<HH:MM>", horário de Brasília. Vazio: não posta nada sozinho. */
   estagiarioResumo: env('ESTAGIARIO_RESUMO'),
+  /** Resumo do que os agentes fizeram na semana, às sextas: "<id do canal>@<HH:MM>". */
+  estagiarioResumoSemanal: env('ESTAGIARIO_RESUMO_SEMANAL'),
+  /**
+   * Quem pode pedir pesquisa no HofOS. "time": só o grupo ESTAGIARIO_TIME (a pesquisa lê
+   * com a permissão do dono da chave, não com a de quem pede); "todos": a equipe toda; "off".
+   */
+  estagiarioPesquisa: lerQuemPesquisa(env('ESTAGIARIO_PESQUISA')),
   /** Tarefas com estas etiquetas nunca entram no mapa (falha de segurança aberta, por exemplo). */
   estagiarioEtiquetasOcultas: lista(env('ESTAGIARIO_ETIQUETAS_OCULTAS') ?? 'seguranca').map((e) => e.toLowerCase()),
   /** Perguntas por pessoa por hora: a assinatura Codex é a mesma dos pedidos do HofOS. */
@@ -98,6 +105,10 @@ export const config = {
   /** Endereço público do OS-Devs (para o escritório mandar de volta ao login). */
   appUrl: env('APP_URL')?.replace(/\/+$/, '') ?? (env('RAILWAY_PUBLIC_DOMAIN') ? `https://${env('RAILWAY_PUBLIC_DOMAIN')}` : undefined),
 };
+
+function lerQuemPesquisa(raw: string | undefined): 'time' | 'todos' | 'off' {
+  return raw === 'todos' || raw === 'off' ? raw : 'time';
+}
 
 function lista(raw: string | undefined): string[] {
   return (raw ?? '').split(',').map((v) => v.trim()).filter(Boolean);

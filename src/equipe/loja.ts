@@ -18,8 +18,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
 import {
+  AUTONOMIAS,
   ErroDaEquipe,
   PRIORIDADES,
+  ROTINAS,
+  type Autonomia,
   type Card,
   type Comentario,
   type Mudanca,
@@ -235,6 +238,39 @@ function salvarProjeto(p: Projeto): void {
 
 const textoLimpo = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+function lerSaude(v: unknown): string | undefined {
+  const texto = textoLimpo(v, 500);
+  if (!texto) return undefined;
+  let u: URL;
+  try {
+    u = new URL(texto);
+  } catch {
+    throw new ErroDaEquipe(400, 'o endereço de saúde precisa ser um link completo, como https://meusistema.com/health');
+  }
+  if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) throw new ErroDaEquipe(400, 'o endereço de saúde precisa começar com https:// e não pode ter usuário nem senha');
+  return u.toString();
+}
+
+/** O quanto o projeto anda sozinho. O que não veio no pedido fica como está. */
+function aplicarAutonomia(p: Projeto, dados: Record<string, unknown>): void {
+  if (dados.saude !== undefined) {
+    const saude = lerSaude(dados.saude);
+    if (saude) p.saude = saude;
+    else delete p.saude;
+  }
+  if (dados.autonomia !== undefined) {
+    const nivel = Number(dados.autonomia) as Autonomia;
+    if (!AUTONOMIAS.includes(nivel)) throw new ErroDaEquipe(400, 'a autonomia vai de 0 a 2');
+    p.autonomia = nivel;
+  }
+  // Sem ter como saber se quebrou, publicar sozinho seria publicar às cegas.
+  if (p.autonomia === 2 && !p.saude) throw new ErroDaEquipe(400, 'para publicar sozinho, preencha o endereço de saúde do sistema: é por ele que a equipe percebe que quebrou algo e desfaz');
+  if (dados.rotinas !== undefined) {
+    if (!Array.isArray(dados.rotinas)) throw new ErroDaEquipe(400, 'mande as rotinas numa lista');
+    p.rotinas = ROTINAS.filter((r) => (dados.rotinas as unknown[]).includes(r));
+  }
+}
+
 export function criarProjeto(dados: Record<string, unknown>): Projeto {
   const nome = textoLimpo(dados.nome, 80);
   if (!nome) throw new ErroDaEquipe(400, 'dê um nome ao projeto');
@@ -254,6 +290,7 @@ export function criarProjeto(dados: Record<string, unknown>): Projeto {
     criadoEm: agora,
     atualizadoEm: agora,
   };
+  aplicarAutonomia(projeto, dados);
   projetos.set(id, projeto);
   salvarProjeto(projeto);
   return projeto;
@@ -262,6 +299,9 @@ export function criarProjeto(dados: Record<string, unknown>): Projeto {
 export function editarProjeto(id: string, dados: Record<string, unknown>): { projeto: Projeto; mudouRepos: boolean } {
   const p = obterProjeto(id);
   const repos = dados.repos !== undefined ? lerRepos(dados.repos) : p.repos;
+  // Numa cópia: se algo aqui for recusado, o projeto fica como estava.
+  const novo = { ...p };
+  aplicarAutonomia(novo, dados);
   if (dados.nome !== undefined) {
     const nome = textoLimpo(dados.nome, 80);
     if (!slug(nome)) throw new ErroDaEquipe(400, 'dê um nome ao projeto');
@@ -270,6 +310,7 @@ export function editarProjeto(id: string, dados: Record<string, unknown>): { pro
   }
   if (dados.descricao !== undefined) p.descricao = textoLimpo(dados.descricao, 4000);
   if (dados.instrucoes !== undefined) p.instrucoes = textoLimpo(dados.instrucoes, 20_000);
+  Object.assign(p, { saude: novo.saude, autonomia: novo.autonomia, rotinas: novo.rotinas });
   const mudouRepos = JSON.stringify(repos) !== JSON.stringify(p.repos);
   p.repos = repos;
   salvarProjeto(p);
@@ -379,8 +420,11 @@ export function lerPrioridade(v: unknown, padrao: Prioridade = 'media'): Priorid
   return PRIORIDADES.includes(p) ? p : padrao;
 }
 
+/** Tempo para as imagens do pedido chegarem e para quem criou o card desistir, antes de ele começar sozinho. */
+export const ESPERA_PARA_COMECAR_MS = 60_000;
+
 export function criarCard(
-  dados: { titulo: unknown; descricao?: unknown; projetoId: string; prioridade?: unknown; externoId?: string; autor?: string },
+  dados: { titulo: unknown; descricao?: unknown; projetoId: string; prioridade?: unknown; externoId?: string; autor?: string; rotina?: Card['rotina'] },
   origem: Card['origem'],
   tipo: Card['tipo'] = 'tarefa',
 ): Card {
@@ -401,6 +445,9 @@ export function criarCard(
     ordem: Date.now(),
     origem,
     ...(dados.externoId ? { externoId: dados.externoId } : {}),
+    ...(dados.rotina ? { rotina: dados.rotina } : {}),
+    // Só card novo começa sozinho: o Backlog antigo ninguém põe para andar de uma vez.
+    ...(tipo === 'tarefa' && projeto.autonomia ? { iniciarEm: new Date(Date.now() + ESPERA_PARA_COMECAR_MS).toISOString() } : {}),
     criadoEm: agora,
     atualizadoEm: agora,
     rodada: 1,

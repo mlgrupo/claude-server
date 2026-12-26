@@ -6,7 +6,8 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 
 // O config lê o ambiente ao ser importado: tudo aponta para uma pasta descartável.
-const raiz = await fs.mkdtemp(path.join(os.tmpdir(), 'cerebro-test-'));
+// No Windows, os caminhos entram em URL e em script de shell: barra normal serve nos dois.
+const raiz = (await fs.mkdtemp(path.join(os.tmpdir(), 'cerebro-test-'))).replaceAll('\\', '/');
 Object.assign(process.env, {
   DATA_DIR: raiz, APP_PASSWORD: 'senha-de-teste-123', GIT_CONFIG_GLOBAL: path.join(raiz, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
 });

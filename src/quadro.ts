@@ -1,14 +1,15 @@
 // =============================================================================
 // O kanban deste servidor, visto pelo Estagiário: cada ticket vira um card no
-// Backlog, com as imagens anexadas para os agentes abrirem. Ele nunca põe o card
-// para andar: quem arrasta para o Orquestrador é uma pessoa. Só a pergunta para
-// quem pediu vai à thread (a técnica fica no kanban), e o que responderem lá
-// volta como resposta. No fim, os prints do teste mostram a solução.
+// Backlog, com as imagens anexadas para os agentes abrirem. O card só anda por ele
+// quando alguém o marcou pedindo, e aí nada é publicado sem uma pessoa do time
+// aprovar. Só a pergunta para quem pediu vai à thread (a técnica fica no kanban), e
+// o que responderem lá volta como resposta. No fim, se a tela mudou, os prints do
+// teste mostram o que mudou.
 // =============================================================================
 
 import fs from 'node:fs/promises';
-import { comentarComoPessoa } from './equipe/fluxo.js';
-import { acharCard, caminhoDoPrint, comentar, guardarPrint, perguntasAbertas } from './equipe/loja.js';
+import { comentarComoPessoa, moverCard } from './equipe/fluxo.js';
+import { acharCard, caminhoDoPrint, comentar, guardarPrint, perguntasAbertas, salvarCard } from './equipe/loja.js';
 import type { Card, Print } from './equipe/tipos.js';
 import { aPublicar } from './equipe/repos.js';
 import { cardParaWebhook, receberCard } from './equipe/webhooks.js';
@@ -27,7 +28,20 @@ async function guardarImagens(card: Card, imagens: ImagemDoTicket[]): Promise<Pr
 }
 
 /** Quantos prints da solução vão para o Slack. */
-const PRINTS_DA_SOLUCAO = 6;
+const PRINTS_DA_SOLUCAO = 3;
+
+/** O kanban recusa com uma frase para gente (ambiente não pronto, card andando): ela vira o motivo. */
+function tentar(fazer: () => void): { ok: true } | { ok: false; motivo: string } {
+  try {
+    fazer();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, motivo: (err as Error).message };
+  }
+}
+
+/** O card que o Estagiário tocou, ou que começou sozinho: é ele quem acompanha até o fim. */
+const acompanha = (card: Card) => Boolean(card.pedeAprovacao || card.sozinho);
 
 export function quadroDoServidor(padrao: string): Quadro {
   return {
@@ -53,26 +67,61 @@ export function quadroDoServidor(padrao: string): Quadro {
     },
     situacao(numero) {
       const card = acharCard(String(numero));
-      return card && { coluna: card.coluna, estado: card.estado };
+      return card && { coluna: card.coluna, estado: card.estado, motivo: card.motivo, desfeitos: card.desfeitos ?? 0, acompanha: acompanha(card) };
+    },
+    iniciar(numero) {
+      const card = acharCard(String(numero));
+      if (!card) return { ok: false, motivo: 'o card foi apagado' };
+      return tentar(() => {
+        // Já em andamento, ele só passa a acompanhar.
+        if (card.coluna === 'backlog' || card.coluna === 'concluido') moverCard(card, 'orquestrador');
+        card.pedeAprovacao = true;
+        salvarCard(card);
+      });
+    },
+    aprovacao(numero) {
+      const card = acharCard(String(numero));
+      if (!card?.entrega || card.coluna !== 'aprovacao' || card.estado !== 'parado' || !acompanha(card)) return undefined;
+      return { versao: card.entrega.em, publica: aPublicar(card).length > 0 };
+    },
+    aprovar(numero, quem) {
+      const card = acharCard(String(numero));
+      if (!card) return { ok: false, motivo: 'o card foi apagado' };
+      if (card.coluna !== 'aprovacao' || card.estado !== 'parado') return { ok: false, motivo: 'este card não está mais esperando aprovação' };
+      return tentar(() => {
+        moverCard(card, 'concluido');
+        comentar(card, { autor: quem, tipo: 'comentario', texto: 'Aprovou pelo Slack.' });
+      });
+    },
+    ajustar(numero) {
+      const card = acharCard(String(numero));
+      if (!card) return { ok: false, motivo: 'o card foi apagado' };
+      return tentar(() => {
+        moverCard(card, 'orquestrador');
+        card.pedeAprovacao = true;
+        salvarCard(card);
+      });
     },
     async prints(numero) {
       const card = acharCard(String(numero));
-      if (!card) return [];
+      // Nada mudou na tela: não há o que mostrar.
+      if (!card || card.mudouTela === false) return [];
       // Os do último teste: o Tester anexa um por critério.
       const ultimoTeste = card.execucoes.filter((e) => e.chave === 'teste' && e.status === 'ok').at(-1);
       const doTeste = card.comentarios.filter((c) => c.papel === 'tester' && c.prints?.length && (!ultimoTeste || c.em >= ultimoTeste.inicio));
-      const lidos: Array<{ nome: string; conteudo: Buffer }> = [];
+      const lidos: ImagemDoTicket[] = [];
       for (const p of doTeste.flatMap((c) => c.prints ?? []).slice(-PRINTS_DA_SOLUCAO)) {
         const caminho = caminhoDoPrint(card.id, p.arquivo);
         const conteudo = caminho && (await fs.readFile(caminho).catch(() => undefined));
-        if (conteudo) lidos.push({ nome: `${p.legenda.replace(/[^\p{L}\d ._-]+/gu, '').trim().slice(0, 60) || 'print'}${p.arquivo.slice(p.arquivo.lastIndexOf('.'))}`, conteudo });
+        if (conteudo) lidos.push({ nome: `${p.legenda.replace(/[^\p{L}\d ._-]+/gu, '').trim().slice(0, 60) || 'print'}${p.arquivo.slice(p.arquivo.lastIndexOf('.'))}`, conteudo, legenda: p.legenda });
       }
       return lidos;
     },
     concluido(numero) {
       const card = acharCard(String(numero));
       // Fechado sem o código entrar na branch principal ainda não está pronto para quem pediu.
-      return card && card.coluna === 'concluido' && !aPublicar(card).length;
+      // Nem o publicado há pouco: ele espera a conferência de que nada quebrou.
+      return card && card.coluna === 'concluido' && !aPublicar(card).length && !['olhando', 'problema', 'desfazendo'].includes(card.vigia?.situacao ?? '');
     },
     entregue(numero) {
       const card = acharCard(String(numero));

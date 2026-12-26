@@ -25,6 +25,22 @@ export type Estado = 'parado' | 'fila' | 'rodando' | 'erro' | 'esperando';
 export const PRIORIDADES = ['urgente', 'alta', 'media', 'baixa'] as const;
 export type Prioridade = (typeof PRIORIDADES)[number];
 
+/** Quanto um engano deste card custaria. Quem diz é o Orquestrador, depois de ler o código. */
+export const RISCOS = ['baixo', 'normal', 'alto'] as const;
+export type Risco = (typeof RISCOS)[number];
+
+/**
+ * 0: todo card espera alguém arrastar e aprovar (o padrão).
+ * 1: card novo começa sozinho; com risco alto, para depois da missão. Publicar continua sendo de uma pessoa.
+ * 2: além disso, publica sozinho o que for de risco baixo e pequeno.
+ */
+export const AUTONOMIAS = [0, 1, 2] as const;
+export type Autonomia = (typeof AUTONOMIAS)[number];
+
+/** Trabalho que o sistema procura sozinho num projeto (src/equipe/rotinas.ts). */
+export const ROTINAS = ['falhas', 'dependencias', 'skills', 'erros'] as const;
+export type Rotina = (typeof ROTINAS)[number];
+
 export interface Repo {
   /** Nome da pasta do clone (único no projeto). */
   nome: string;
@@ -42,6 +58,11 @@ export interface Projeto {
   /** Regras e dicas que a equipe precisa saber (como rodar, o que não mexer…). */
   instrucoes: string;
   repos: Repo[];
+  /** Ausente: 0. */
+  autonomia?: Autonomia;
+  /** Endereço que responde 200 quando o sistema está no ar. Com ele, uma publicação que derruba o sistema é desfeita sozinha. */
+  saude?: string;
+  rotinas?: Rotina[];
   ambiente: { status: StatusDoAmbiente; mensagem?: string; atualizadoEm?: string };
   criadoEm: string;
   atualizadoEm: string;
@@ -105,6 +126,9 @@ export interface Missao {
   analise: string;
   criterios: string[];
   planoDeTeste: string[];
+  /** Ausente: missão de antes de existir o risco. */
+  risco?: Risco;
+  motivoDoRisco?: string;
 }
 
 export interface CriterioTestado {
@@ -147,6 +171,20 @@ export interface RepoEntregue {
   alvo?: string;
   /** Commit em que o trabalho entrou no alvo. Ausente: ainda não entrou. */
   principal?: string;
+  /** Onde o alvo estava antes de o sistema publicar: é para lá que se volta ao desfazer. Ausente: entrou por fora. */
+  antes?: string;
+}
+
+/** A conferência depois de publicar (src/equipe/vigia.ts). */
+export interface Vigia {
+  desde: string;
+  /** olhando: ainda conferindo. ok: nada quebrou. sem_sinal: o projeto não tem o que conferir. problema: quebrou e uma pessoa decide. desfazendo: tirando do ar. desfeito: quebrou e a publicação foi desfeita. */
+  situacao: 'olhando' | 'ok' | 'sem_sinal' | 'problema' | 'desfazendo' | 'desfeito';
+  /** Leituras ruins seguidas do endereço de saúde. */
+  falhas: number;
+  /** O sistema já estava fora do ar antes desta publicação: a saúde não serve de sinal. */
+  jaEstavaFora?: boolean;
+  detalhe?: string;
 }
 
 /** Ponto de retomada de uma etapa: a sessão do Claude e o que chegou para ela enquanto isso (a resposta de uma pergunta). */
@@ -188,6 +226,19 @@ export interface Card {
   comentarios: Comentario[];
   execucoes: Execucao[];
   entrega?: Entrega;
+  /** Projeto com autonomia: hora de o card sair do Backlog sozinho. Quem move o card antes decide por ele. */
+  iniciarEm?: string;
+  /** Começou sem ninguém mandar: com risco alto, para depois da missão. */
+  sozinho?: boolean;
+  /** Alguém pediu este trabalho no Slack e vai aprovar por lá: nunca publica sozinho. */
+  pedeAprovacao?: boolean;
+  /** Criado por uma rotina. */
+  rotina?: Rotina;
+  /** O Tester disse que alguma tela mudou: quem aprova recebe o print. */
+  mudouTela?: boolean;
+  vigia?: Vigia;
+  /** Quantas vezes a publicação deste card foi desfeita. */
+  desfeitos?: number;
 }
 
 /** O que muda num card: vai para a tela ao vivo e para os webhooks de saída. */
@@ -202,6 +253,7 @@ export interface Mudanca {
     | 'card.subtarefa'
     | 'card.veredito'
     | 'card.entrega'
+    | 'card.vigia'
     | 'card.apagado'
     | 'projeto.ambiente';
   dados: Record<string, unknown>;

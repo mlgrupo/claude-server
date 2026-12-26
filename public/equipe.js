@@ -29,9 +29,18 @@ const equipe = (() => {
   const AUTOR_DO_TIPO = { pergunta: 'perguntou', resposta: 'respondeu', print: 'anexou um print', missao: 'montou a missão', entrega: 'entregou', veredito: 'testou' };
   /** Como cada estado do card aparece na tela. esperando: parou até quem pediu responder. */
   const ESTADO_DO_CARD = { parado: 'Parado', fila: 'Na fila', rodando: 'Trabalhando', erro: 'Parou', esperando: 'Esperando resposta' };
+  const AUTONOMIAS = [['0', 'Nada: eu começo e aprovo cada card'], ['1', 'Começa os cards sozinha, e eu aprovo antes de publicar'], ['2', 'Também publica sozinha o que é pequeno e de risco baixo']];
+  const ROTINAS = [
+    ['falhas', 'Procurar falhas', 'Toda semana: acha e conserta até três problemas de verdade.'],
+    ['dependencias', 'Atualizar bibliotecas', 'Toda semana, primeiro as que têm falha de segurança.'],
+    ['skills', 'Atualizar as skills dos agentes', 'Toda semana: traz versões novas e procura skills novas. Marque no projeto do próprio OS-Devs.'],
+    ['erros', 'Consertar erros que se repetem', 'De hora em hora, lê os erros de produção do HofOS. Marque só no projeto do HofOS.'],
+  ];
   const nomeDe = (lista, id) => lista.find(([k]) => k === id)?.[1] ?? id;
-  /** Pergunta, erro, resposta de quem pediu ou a sua aprovação: o card chama alguém. */
-  const chama = (c) => c.perguntas.length > 0 || ['erro', 'esperando'].includes(c.estado) || (c.coluna === 'aprovacao' && c.estado !== 'rodando');
+  /** Começou sozinho e parou antes do código, porque o risco é alto: alguém confere o plano. */
+  const esperaPlano = (c) => c.estado === 'parado' && Boolean(c.motivo) && ['orquestrador', 'desenvolvimento', 'testes'].includes(c.coluna);
+  /** Pergunta, erro, plano para conferir, resposta de quem pediu ou a sua aprovação: o card chama alguém. */
+  const chama = (c) => c.perguntas.length > 0 || ['erro', 'esperando'].includes(c.estado) || esperaPlano(c) || (c.coluna === 'aprovacao' && c.estado !== 'rodando');
 
   let dados = null; // último quadro
   let fluxo = null; // EventSource
@@ -373,12 +382,15 @@ const equipe = (() => {
     if (c.estado === 'erro') return h('p', { class: 'card-state bad' }, `Parou: ${c.motivo ?? 'veja o card'}`);
     if (c.estado === 'esperando') return h('p', { class: 'card-state' }, c.motivo || 'Parado até quem pediu responder');
     if (c.estado === 'rodando') {
+      if (c.vigia?.situacao === 'desfazendo') return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), 'Desfazendo a publicação'));
       if (c.coluna === 'aprovacao') return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), `Publicando na ${destinoDe(c.aPublicar)}`));
       const t = dados.equipe.filter((m) => m.trabalho?.cardId === c.id);
       return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), t.length ? `${t.map((m) => m.nome).join(' e ')}: ${descreverAtividade(t[0].trabalho.atividade)}` : 'Em andamento'));
     }
     if (c.estado === 'fila') return h('p', { class: 'card-state' }, dados.semFolga ? 'Na fila: o servidor está cheio, começa assim que houver memória livre' : 'Na fila, esperando um agente livre');
-    if (['orquestrador', 'desenvolvimento', 'testes'].includes(c.coluna)) return h('p', { class: 'card-state' }, 'Parado');
+    if (c.comecaSozinho && c.coluna === 'backlog') return h('p', { class: 'card-state' }, 'Começa sozinho em instantes');
+    if (['orquestrador', 'desenvolvimento', 'testes'].includes(c.coluna)) return h('p', { class: `card-state${esperaPlano(c) ? ' ask' : ''}` }, c.motivo ? `Espera você: ${c.motivo}` : 'Parado');
+    if (c.coluna === 'concluido' && c.vigia?.situacao === 'olhando') return h('p', { class: 'card-state run' }, h('span', {}, h('i', { class: 'run-dot' }), 'Publicado. Conferindo se nada quebrou'));
     if (c.coluna === 'concluido' && c.aPublicar.length) return h('p', { class: 'card-state bad' }, `Não entrou na ${destinoDe(c.aPublicar)}`);
     return null;
   }
@@ -392,7 +404,7 @@ const equipe = (() => {
     const p = projetoDe(c.projetoId);
     const feitas = c.subtarefas.filter((s) => s.status === 'feita').length;
     const espera = c.estado === 'esperando';
-    const no = h('article', { class: `card${c.perguntas.length || espera ? ' needs' : ''}${c.estado === 'erro' ? ' failed' : ''}`, 'data-id': c.id, draggable: c.tipo !== 'ambiente' || c.estado !== 'rodando' },
+    const no = h('article', { class: `card${c.perguntas.length || espera || esperaPlano(c) ? ' needs' : ''}${c.estado === 'erro' ? ' failed' : ''}`, 'data-id': c.id, draggable: c.tipo !== 'ambiente' || c.estado !== 'rodando' },
       h('div', { class: 'card-top' }, h('span', { class: 'card-num' }, `#${c.numero}`), h('span', { class: 'card-project' }, p?.nome ?? c.projetoId),
         ['alta', 'urgente'].includes(c.prioridade) && h('span', { class: `prio prio-${c.prioridade}` }, nomeDe(PRIORIDADES, c.prioridade))),
       h('a', { class: 'card-title', href: `#/tarefas/${c.numero}`, draggable: false }, c.titulo),
@@ -639,11 +651,13 @@ const equipe = (() => {
     const faltaPublicar = (card.entrega?.repos ?? []).filter((r) => r.commits && !r.principal);
     const publicando = card.coluna === 'aprovacao' && card.estado === 'rodando';
     const destino = destinoDe(faltaPublicar);
+    const vigia = card.coluna === 'concluido' ? card.vigia?.situacao : undefined;
+    const daParaDesfazer = card.coluna === 'concluido' && card.estado !== 'rodando' && (card.entrega?.repos ?? []).some((r) => r.principal && r.antes);
     const publicar = acao(async () => {
       aberto.card = await enviar(`/cards/${card.id}/publicar`);
       pintarCard();
     });
-    sel.disabled = publicando;
+    sel.disabled = publicando || vigia === 'desfazendo';
     const noMeio = ['orquestrador', 'desenvolvimento', 'testes'].includes(card.coluna);
     const esperando = card.estado === 'esperando';
     // Pergunta para quem pediu o card: a equipe parou e só segue com a resposta.
@@ -664,15 +678,24 @@ const equipe = (() => {
       h('h2', {}, card.titulo),
       h('div', { class: 'row' },
         card.tipo === 'tarefa' && h('label', { class: 'move' }, 'Etapa', sel),
-        card.estado !== 'parado' && ESTADO_DO_CARD[card.estado] && h('span', { class: `estado estado-${card.estado}`, title: card.motivo }, card.estado === 'rodando' && h('i', { class: 'run-dot' }), publicando ? 'Publicando' : ESTADO_DO_CARD[card.estado]),
+        card.estado !== 'parado' && ESTADO_DO_CARD[card.estado] && h('span', { class: `estado estado-${card.estado}`, title: card.motivo }, card.estado === 'rodando' && h('i', { class: 'run-dot' }), publicando ? 'Publicando' : vigia === 'desfazendo' ? 'Desfazendo' : ESTADO_DO_CARD[card.estado]),
         card.coluna === 'backlog' && botao('Mandar para o Orquestrador', mover('orquestrador'), 'btn-primary'),
         card.coluna === 'aprovacao' && !publicando && botao(!faltaPublicar.length ? 'Aprovar e concluir' : card.estado === 'erro' ? `Tentar publicar na ${destino} de novo` : `Aprovar e publicar na ${destino}`, mover('concluido'), 'btn-primary'),
         card.coluna === 'concluido' && faltaPublicar.length > 0 && botao(`Publicar na ${destino}`, (e) => confirm(`Publicar o card #${card.numero} na ${destino}? ${AVISO_DO_AR}`) && publicar(e), 'btn-primary'),
-        noMeio && ['erro', 'parado'].includes(card.estado) && botao('Tentar de novo', acao(async () => {
+        vigia === 'problema' && botao('Está tudo certo', acao(async () => {
+          aberto.card = await enviar(`/cards/${card.id}/publicacao-ok`);
+          pintarCard();
+        }), 'btn-line'),
+        daParaDesfazer && botao('Desfazer publicação', acao(async () => {
+          if (!confirm(`Tirar o card #${card.numero} da branch principal? O sistema volta ao que era antes dele, e a equipe conserta e traz de novo para aprovação.`)) return;
+          aberto.card = await enviar(`/cards/${card.id}/desfazer`);
+          pintarCard();
+        }), vigia === 'problema' ? 'btn-primary' : 'btn-ghost'),
+        noMeio && ['erro', 'parado'].includes(card.estado) && botao(card.estado === 'parado' && card.motivo ? 'Pode seguir' : 'Tentar de novo', acao(async () => {
           aberto.card = await enviar(`/cards/${card.id}/tentar`);
           pintarCard();
         }), 'btn-primary'),
-        (andando || esperando) && !publicando && botao('Parar', acao(async () => {
+        (andando || esperando) && !publicando && vigia !== 'desfazendo' && botao('Parar', acao(async () => {
           aberto.card = await enviar(`/cards/${card.id}/parar`);
           pintarCard();
         }), 'btn-stop'),
@@ -693,8 +716,11 @@ const equipe = (() => {
           botao(perguntas.some((p) => p.opcoes?.length) ? 'Escrever outra resposta' : 'Escrever a resposta', escreverResposta, 'btn-line'))),
       esperando && !perguntas.length && h('div', { class: 'banner ask' }, h('strong', {}, ESTADO_DO_CARD.esperando), h('p', {}, card.motivo || 'O card parou até quem pediu responder. Responda nos comentários, aqui embaixo, para a equipe continuar.')),
       card.estado === 'erro' && h('div', { class: 'banner bad' }, h('strong', {}, 'O trabalho parou'), h('p', {}, card.motivo)),
+      noMeio && card.estado === 'parado' && card.motivo && h('div', { class: 'banner ask' }, h('strong', {}, 'A equipe espera você para continuar'), h('p', {}, card.motivo)),
+      vigia === 'olhando' && h('div', { class: 'banner' }, h('p', {}, h('strong', {}, 'Publicado. '), 'O sistema confere por alguns minutos se nada quebrou.')),
+      vigia === 'sem_sinal' && h('div', { class: 'banner' }, h('p', {}, 'Publicado, mas ninguém conferiu se algo quebrou: este projeto não tem endereço de saúde nem testes no GitHub. ', h('a', { href: `#/projetos/${card.projetoId}` }, 'Cadastrar o endereço'))),
       publicando && h('div', { class: 'banner' }, h('p', {}, h('strong', {}, `Publicando na ${destino}. `), 'As travas de cada repositório rodam agora, e isso leva alguns minutos. O card vai sozinho para Concluído.')),
-      card.coluna === 'aprovacao' && !andando && h('div', { class: 'banner' }, h('p', {}, 'O Tester aprovou. Confira os prints e aprove. ', faltaPublicar.length > 0 && `O código entra na ${destino} na hora. ${AVISO_DO_AR} `, 'Para pedir um ajuste, comente o que mudar e mova para o Orquestrador.')),
+      card.coluna === 'aprovacao' && !andando && h('div', { class: 'banner' }, h('p', {}, card.comentarios.some((c) => c.prints?.length) ? 'O Tester aprovou. Confira os prints e aprove. ' : 'O Tester aprovou, e a tela não mudou. ', faltaPublicar.length > 0 && `O código entra na ${destino} na hora. ${AVISO_DO_AR} `, 'Para pedir um ajuste, comente o que mudar e mova para o Orquestrador.')),
       card.coluna === 'concluido' && faltaPublicar.length > 0 && h('div', { class: 'banner bad' }, h('strong', {}, `Este trabalho não entrou na ${destino}`), h('p', {}, `Falta publicar ${faltaPublicar.map((r) => r.nome).join(' e ')}.`)));
     const responde = perguntas.length > 0 || esperando;
     $('#drawer-text').placeholder = responde ? 'Escreva a resposta…' : 'Comente ou oriente a equipe. Cole prints aqui.';
@@ -750,6 +776,7 @@ const equipe = (() => {
     const ESTADO = { pendente: 'A fazer', rodando: 'Fazendo', feita: 'Feita' };
     return [
       md(m.resumo),
+      m.risco && h('p', { class: `risco risco-${m.risco}` }, h('b', {}, { baixo: 'Risco baixo', normal: 'Risco normal', alto: 'Risco alto' }[m.risco]), m.motivoDoRisco && `: ${m.motivoDoRisco}`),
       h('h3', {}, 'Critérios de aceite'),
       h('ul', { class: 'criteria' }, m.criterios.map((c, i) => {
         const t = card.criterios?.[i];
@@ -919,13 +946,22 @@ const equipe = (() => {
     }), 'btn-ghost'))));
     pintarVars(p?.variaveis ?? []);
 
+    const autonomia = h('select', {}, AUTONOMIAS.map(([v, n]) => h('option', { value: v }, n)));
+    autonomia.value = String(p?.autonomia ?? 0);
+    const saude = h('input', { type: 'url', placeholder: 'https://sistema.com/api/health', value: p?.saude ?? '', spellcheck: 'false' });
+    const rotinas = ROTINAS.map(([v, n, dica]) => {
+      const caixa = h('input', { type: 'checkbox', value: v });
+      caixa.checked = (p?.rotinas ?? []).includes(v);
+      return { v, caixa, no: h('label', { class: 'rotina' }, caixa, h('span', {}, n, h('small', {}, dica))) };
+    });
+
     const salvar = h('button', { type: 'submit', class: 'btn-primary' }, p ? 'Salvar projeto' : 'Cadastrar e preparar o ambiente');
     const form = h('form', { class: 'project-form', onsubmit: async (e) => {
       e.preventDefault();
       const doRepo = (r) => `${r.url} ${r.branch ?? ''}`.trim();
       if (p && lerRepos().map(doRepo).join('\n') !== (projetoDe(p.id) ?? p).repos.map(doRepo).join('\n') && !confirm('Você mudou os repositórios ou a branch. Ao salvar, a equipe prepara o ambiente de teste de novo, e nenhum card começa até terminar. Continuar?')) return;
       salvar.disabled = true;
-      const corpo = { nome: nome.value, descricao: descricao.value, instrucoes: instrucoes.value, repos: lerRepos() };
+      const corpo = { nome: nome.value, descricao: descricao.value, instrucoes: instrucoes.value, repos: lerRepos(), autonomia: Number(autonomia.value), saude: saude.value.trim(), rotinas: rotinas.filter((r) => r.caixa.checked).map((r) => r.v) };
       try {
         const novas = lerVars();
         if (p) {
@@ -948,6 +984,11 @@ const equipe = (() => {
       campo('Nome', nome), campo('Descrição', descricao),
       h('fieldset', {}, h('legend', {}, 'Repositórios'), repos, botao('Adicionar repositório', () => $('input', addRepo()).focus())),
       campo('Orientações para a equipe', instrucoes, 'Entram em toda tarefa deste projeto.'),
+      h('fieldset', {}, h('legend', {}, 'Autonomia'),
+        campo('O que a equipe faz sem esperar você', autonomia, 'Risco alto sempre espera uma pessoa antes do código. Banco, login, pagamento e bibliotecas sempre pedem aprovação.'),
+        campo('Endereço de saúde do sistema', saude, 'Depois de publicar, o servidor confere se ele responde e desfaz sozinho se parar. É obrigatório para publicar sem aprovação.'),
+        h('p', { class: 'rotinas-titulo' }, 'Trabalho que ela procura sozinha'),
+        h('div', { class: 'rotinas' }, rotinas.map((r) => r.no))),
       h('fieldset', {}, h('legend', {}, 'Variáveis do ambiente de teste'), h('p', { class: 'hint' }, 'Só credenciais de teste, nunca de produção: os agentes usam estes valores sem pedir aprovação. Depois de salvos, os valores não aparecem mais.'), guardadas, vars, botao('Adicionar variável', addVar)),
       h('div', { class: 'row' }, salvar, p && h('span', { class: 'grow' }), p && botao('Apagar projeto', acao(async () => {
         if (!confirm(`Apagar o projeto ${p.nome}? Os clones e as variáveis saem do servidor. As decisões continuam no cérebro.`)) return;

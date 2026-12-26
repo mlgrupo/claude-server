@@ -9,8 +9,10 @@ export async function perguntarAoModelo<T>(p: {
   esquema: Record<string, unknown>;
   assunto: string;
   imagens?: Imagem[];
+  /** Quem pensa. O padrão responde rápido; o "analista" tem mais tempo e capricha mais. */
+  agente?: 'estagiario' | 'analista';
 }): Promise<T> {
-  const pedido = lerPedido({ ...p, agente: 'estagiario', origem: 'tela', feature: 'estagiario.slack' }, 'slack');
+  const pedido = lerPedido({ ...p, agente: p.agente ?? 'estagiario', origem: 'tela', feature: 'estagiario.slack' }, 'slack');
   const { eventos } = await executarAgente(pedido);
   const final = (eventos as Array<{ type?: string; structured_output?: unknown }>).find((e) => e.type === 'result');
   if (!final?.structured_output || typeof final.structured_output !== 'object') throw new Error('o modelo respondeu fora do formato');

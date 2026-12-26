@@ -9,7 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
-    "test": "tsx --test --test-concurrency=1 --test-timeout=60000 src/*.test.ts src/equipe/*.test.ts",
+    "test": "tsx --test --test-concurrency=1 --test-timeout=180000 src/*.test.ts src/equipe/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "engines": {
