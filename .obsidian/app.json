@@ -1,0 +1,11 @@
+{
+  "useMarkdownLinks": true,
+  "newLinkFormat": "relative",
+  "userIgnoreFilters": [
+    "equipe/",
+    "brain-template/",
+    "node_modules/",
+    "dist/",
+    "data/"
+  ]
+}

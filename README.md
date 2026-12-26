@@ -2,6 +2,8 @@
 
 Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview)) num container no Railway, acessível por chat web e por API em **https://claude-server-production-bf2fccdc.up.railway.app** (domínio próprio a definir).
 
+> **Cérebro do projeto:** estrutura, decisões, histórico, Git, Railway e pendências estão em [cerebro/](cerebro/README.md). Comece por lá se está chegando agora.
+
 - **Autônomo:** roda em modo `bypassPermissions` e nunca pede aprovação. Ferramentas que dependem de um humano (perguntas, modo plano) ficam desligadas.
 - **Cérebro que aprende:** depois de cada tarefa, um fork da sessão revisa o que aconteceu e grava os aprendizados em `/data/brain` (notas em markdown + índice + diário), versionado com git. O índice entra no prompt de toda conversa nova.
 - **Mapa do Cérebro:** a tela Cérebro mostra as notas como no Obsidian: cada ponto é uma nota, cada linha é um link `[[assim]]`. Se um repositório de projeto for um cofre do Obsidian (pasta `.obsidian` na raiz), as notas dele entram no mesmo mapa, só para leitura, e o agente do chat passa a consultá-las. O cofre é atualizado do GitHub ao abrir a tela, no máximo a cada 5 minutos.
