@@ -50,7 +50,7 @@ Backlog ─(pessoa*)─► Orquestrador ─► Desenvolvimento ─► Testes ─
 - **Entrega:** o servidor publica a branch `os-devs/<nº>-<título>` e abre um PR por repositório.
 - **Aprovação:** o servidor põe o código por cima da `main` atual e faz o push pelas travas do repositório. Com vários repositórios, ensaia os outros antes de publicar o primeiro.
 - **Recusa do repositório:** volta para os devs com a saída. Não conta como reprovação do Tester.
-- **Depois de publicar:** por 15 minutos, `vigia.ts` confere o endereço de saúde e os testes do GitHub no commit. Quebrou, o servidor publica um commit que desfaz a mudança e devolve o card aos devs. Se a mudança mexe no banco, se falta o endereço de saúde ou se parte entrou por fora, ele não desfaz: para e chama uma pessoa.
+- **Depois de publicar:** por 15 minutos, `vigia.ts` confere o endereço de saúde e os testes do GitHub no commit. Quebrou, o servidor publica um commit que desfaz a mudança e devolve o card aos devs. Se a mudança mexe no banco, se falta o endereço de saúde, se parte entrou por fora ou se dois cards foram publicados quase juntos, ele não desfaz: para e chama uma pessoa. Desfazer mexe só na última publicação do card.
 
 O que faz um card parar: risco alto num card que começou sozinho, 3 reprovações, mais de 3 reinícios do servidor na mesma etapa, falta de acesso ao GitHub, `main` protegida ou uma dúvida sobre o pedido.
 
@@ -78,7 +78,7 @@ O que faz um card parar: risco alto num card que começou sozinho, 3 reprovaçõ
 
 - **Só o botão publica,** e só para quem é do grupo `ESTAGIARIO_TIME`. Texto na conversa nunca publica.
 - **Pesquisa:** o modelo pede uma consulta por escrito, o servidor confere se é leitura e a faz. São até 8 rodadas e 40 consultas. O resultado não fica no disco.
-- **Se o servidor reiniciar:** o pedido continua de onde parou. A pesquisa se perde, e a pessoa precisa pedir de novo.
+- **Se o servidor reiniciar:** o pedido continua de onde parou, e a pesquisa recomeça uma vez.
 
 ## 6. Rotinas
 

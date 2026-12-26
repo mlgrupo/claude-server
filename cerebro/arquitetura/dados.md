@@ -13,6 +13,7 @@ Não há banco de dados. Tudo que precisa durar fica no volume `/data`; o resto 
 | `/data/app` | Conversas do chat | Perde o histórico |
 | `/data/app/equipe` | Cards, prints, projetos, webhooks e variáveis de teste | Perde o kanban |
 | `/data/app/tickets` | Tickets do Slack. Os resolvidos ficam 30 dias | Tickets em andamento param |
+| `/data/app/pesquisas.json` | Pedidos de pesquisa em andamento (nunca o resultado) | A pessoa pede de novo |
 | `/data/app/anexos` | Arquivos dos tickets | Links quebram |
 | `/data/brain` | Memória dos agentes, com histórico em git | Os agentes esquecem |
 | `/data/brain/projetos/<id>` | `mapa`, `ambiente`, `decisoes` e `entregas` de cada projeto | A equipe perde o contexto do projeto |

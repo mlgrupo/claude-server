@@ -538,6 +538,8 @@ export interface Quadro {
     imagens: ImagemDoTicket[];
     /** Projeto do kanban. Ausente: o de ESTAGIARIO_KANBAN_PROJETO. */
     projeto?: string;
+    /** Não se resolve no código: o card espera no Backlog, mesmo num projeto com autonomia. */
+    dependeDeGente?: boolean;
   }): Promise<{ numero: number; url: string | null }>;
   /** Com `pergunta`, é a opção escolhida daquela pergunta. */
   comentar(numero: number, c: { autor: string; texto: string; imagens: ImagemDoTicket[]; pergunta?: string }): Promise<void>;
@@ -865,6 +867,7 @@ export function criarTickets(deps: DependenciasDosTickets) {
         links: [t.hofos.url].filter(Boolean),
         imagens: await lerImagens(t.anexos),
         ...(projeto ? { projeto } : {}),
+        ...(f.equipeResolve === false ? { dependeDeGente: true } : {}),
       });
       await salvar(t);
       for (const c of t.complementos) if (c.comentado) await comentarNoCard(t, c);

@@ -28,7 +28,7 @@ npm run typecheck
 npm test
 ```
 
-São 127 testes, e todos passam no Windows (26/12). O `src/equipe/fluxo.test.ts` usa git de verdade e leva pouco mais de um minuto. Em Linux, quem roda é a CI, a cada pull request.
+São 133 testes, e todos passam no Windows (26/12). O `src/equipe/fluxo.test.ts` usa git de verdade e leva pouco mais de um minuto. Em Linux, quem roda é a CI, a cada pull request.
 
 ## Mudanças comuns
 

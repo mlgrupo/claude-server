@@ -19,6 +19,7 @@ export interface Sinais {
   /** O endereço respondeu bem? */
   saude(url: string): Promise<boolean>;
   github(projeto: Projeto, nome: string, sha: string): Promise<SinaisDoGitHub | undefined>;
+  esperar(ms: number): Promise<void>;
 }
 
 const reais: Sinais = {
@@ -30,6 +31,7 @@ const reais: Sinais = {
     () => false,
   ),
   github: sinaisDoGitHub,
+  esperar: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 let sinais = reais;
 
@@ -38,10 +40,20 @@ export function usarSinais(s: Partial<Sinais> = {}): void {
   sinais = { ...reais, ...s };
 }
 
-/** Lido antes de publicar: queda que já existia não é culpa deste card. */
-export const estaNoAr = (projeto: Projeto): Promise<boolean> => (projeto.saude ? sinais.saude(projeto.saude) : Promise.resolve(true));
+/**
+ * Lido antes de publicar: queda que já existia não é culpa deste card. Uma leitura ruim
+ * só pode ser um soluço da rede, e acreditar nela desligaria a conferência de depois.
+ */
+export async function estaNoAr(projeto: Projeto): Promise<boolean> {
+  if (!projeto.saude) return true;
+  for (let i = 0; i < 3; i++) {
+    if (i) await sinais.esperar(5_000);
+    if (await sinais.saude(projeto.saude)) return true;
+  }
+  return false;
+}
 
-const publicados = (card: Card): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.principal);
+const publicados = (card: Card): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.principal && !r.antiga);
 
 export function comecarVigia(card: Card, projeto: Projeto, jaEstavaFora: boolean, agora = Date.now()): Vigia {
   const temSinal = projeto.saude || publicados(card).some((r) => temGitHub(projeto, r.nome));

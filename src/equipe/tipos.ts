@@ -173,6 +173,10 @@ export interface RepoEntregue {
   principal?: string;
   /** Onde o alvo estava antes de o sistema publicar: é para lá que se volta ao desfazer. Ausente: entrou por fora. */
   antes?: string;
+  /** Prestes a entrar no alvo. Se o servidor cair logo depois do push, é por aqui que ele sabe o que entrou. */
+  enviando?: { sha: string; antes: string };
+  /** Entrou numa publicação anterior deste card: a conferência e o desfazer são só da última. */
+  antiga?: boolean;
 }
 
 /** A conferência depois de publicar (src/equipe/vigia.ts). */
@@ -237,6 +241,8 @@ export interface Card {
   /** O Tester disse que alguma tela mudou: quem aprova recebe o print. */
   mudouTela?: boolean;
   vigia?: Vigia;
+  /** Pode publicar sozinho, mas espera a conferência de outro card do projeto: duas ao mesmo tempo, não dá para saber qual quebrou. */
+  esperaVez?: boolean;
   /** Quantas vezes a publicação deste card foi desfeita. */
   desfeitos?: number;
 }

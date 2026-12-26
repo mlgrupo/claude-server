@@ -288,6 +288,8 @@ export async function publicar(projeto: Projeto, card: Card, corpoDoPr: string):
       if (!entrega.repos.includes(item)) entrega.repos.push(item);
     }
   }
+  // Vem publicação nova: o que já estava no ar funcionava, e não se desfaz junto.
+  if (aPublicar({ entrega }).length) for (const r of entrega.repos) if (r.principal) r.antiga = true;
   return { entrega, recusas };
 }
 
@@ -299,9 +301,10 @@ const MAX_TENTATIVAS = 3;
 /**
  * A pessoa aprovou: o trabalho entra na branch principal de cada repositório, por
  * cima do que já está lá e passando pelas travas dele, como se um dev desse o push.
- * Dá para chamar de novo: o que já entrou não entra duas vezes.
+ * Dá para chamar de novo: o que já entrou não entra duas vezes. `guardar` põe o card
+ * no disco antes de cada push, para um reinício não perder o que entrou.
  */
-export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSignal): Promise<void> {
+export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSignal, guardar: () => Promise<void> = async () => undefined): Promise<void> {
   return emFila(`principal:${projeto.id}`, async () => {
     await prepararPasta(projeto, card);
     for (let tentativa = 1; ; tentativa++) {
@@ -329,9 +332,12 @@ export function levarParaPrincipal(projeto: Projeto, card: Card, signal: AbortSi
         for (const p of prontos) {
           const sha = await git(p.arvore, 'rev-parse', 'HEAD');
           const antes = await git(p.arvore, 'rev-parse', `origin/${p.alvo}`);
+          p.item.enviando = { sha, antes };
+          await guardar();
           await empurrar(p.arvore, p.item.nome, p.alvo, destino(p), signal);
           p.item.principal = sha;
           p.item.antes = antes;
+          delete p.item.enviando;
           delete p.item.aviso;
           // Com os mesmos commits, o GitHub marca o pull request como aceito sozinho.
           const noPr = await git(p.arvore, 'rev-parse', `refs/remotes/origin/${card.entrega!.branch}`).catch(() => '');
@@ -357,6 +363,15 @@ const faltaEntrar = async (arvore: string, alvo: string) => (await git(arvore, '
 /** Põe os commits do card em cima do que está hoje na branch principal. Se já estão lá, marca `principal`. */
 async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: string, item: RepoEntregue): Promise<void> {
   await buscarDoGitHub(projeto, arvore);
+  if (item.enviando) {
+    // O servidor caiu entre o push e a anotação.
+    const { sha, antes } = item.enviando;
+    delete item.enviando;
+    if (await deuCerto(arvore, 'merge-base', '--is-ancestor', sha, `origin/${alvo}`)) {
+      Object.assign(item, { principal: sha, antes });
+      return;
+    }
+  }
   if (!(await faltaEntrar(arvore, alvo))) {
     item.principal = await git(arvore, 'rev-parse', `origin/${alvo}`);
     return;
@@ -386,8 +401,8 @@ async function alinhar(projeto: Projeto, arvore: string, alvo: string, branch: s
   if (!Number(await git(arvore, 'rev-list', '--count', `origin/${alvo}..HEAD`))) item.principal = await git(arvore, 'rev-parse', 'HEAD');
 }
 
-/** O que dá para desfazer: só o que o próprio sistema pôs na branch principal. */
-export const daParaDesfazer = (card: Pick<Card, 'entrega'>): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.principal && r.antes);
+/** O que dá para desfazer: só o que o próprio sistema pôs na branch principal, na última publicação do card. */
+export const daParaDesfazer = (card: Pick<Card, 'entrega'>): RepoEntregue[] => (card.entrega?.repos ?? []).filter((r) => r.principal && r.antes && !r.antiga);
 
 /** Mudou o banco? Voltar o código não volta os dados, então quem decide é uma pessoa. */
 export async function mexeuNoBanco(projeto: Projeto, card: Card): Promise<boolean> {
@@ -403,12 +418,12 @@ export async function mexeuNoBanco(projeto: Projeto, card: Card): Promise<boolea
 /**
  * Tira o trabalho do card da branch principal com um commit que o desfaz (sem reescrever
  * a história), passando pelas travas do repositório. Na branch do card o trabalho
- * continua inteiro, para os devs consertarem e publicarem de novo.
+ * continua inteiro, para os devs consertarem e publicarem de novo. Dá para chamar de
+ * novo depois de um reinício: `guardar` anota cada repositório que terminou.
  */
-export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string, signal: AbortSignal): Promise<string[]> {
+export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string, signal: AbortSignal, guardar: () => Promise<void> = async () => undefined): Promise<void> {
   return emFila(`principal:${projeto.id}`, async () => {
     await prepararPasta(projeto, card);
-    const feitos: string[] = [];
     const branch = card.entrega!.branch;
     // Do último publicado para o primeiro: quem usa sai antes de quem é usado.
     for (const item of daParaDesfazer(card).reverse()) {
@@ -417,11 +432,14 @@ export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string
       const arvore = path.join(pastaDoCard(projeto, card), repo.nome);
       const alvo = item.alvo ?? (await branchPadrao(pastaBase(projeto, repo), repo));
       const doCard = `${item.antes}..${item.principal}`;
+      const marca = `Publicação desfeita: ${item.principal}`;
       const voltar = () => git(arvore, 'reset', '--hard', `origin/${alvo}`).catch(() => undefined);
       for (let tentativa = 1; ; tentativa++) {
         await buscarDoGitHub(projeto, arvore);
         if (!(await deuCerto(arvore, 'merge-base', '--is-ancestor', item.principal!, `origin/${alvo}`))) throw new ErroDaEquipe(409, `o trabalho deste card não está mais na ${alvo} de ${item.nome}`);
         await git(arvore, 'checkout', '-q', '-f', '-B', branch, `origin/${alvo}`);
+        // Uma tentativa anterior já desfez, e o servidor caiu antes de anotar: desfazer de novo daria conflito.
+        if (await git(arvore, 'log', '-1', '--format=%H', '--fixed-strings', `--grep=${marca}`, `${item.principal}..origin/${alvo}`)) break;
         try {
           await git(arvore, 'revert', '--no-commit', doCard);
         } catch (err) {
@@ -429,10 +447,10 @@ export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string
           await voltar();
           throw new ErroDaEquipe(409, `outra mudança veio depois, nos mesmos trechos de ${item.nome}, e não dá para desfazer sem alguém olhar (${(err as Error).message.slice(0, 200)})`);
         }
-        // Sem diferença: uma tentativa anterior já desfez e caiu antes de anotar.
+        // Sem diferença: alguém já tirou à mão.
         if (!(await deuCerto(arvore, 'diff', '--cached', '--quiet'))) {
           try {
-            await git(arvore, 'commit', '-m', `Desfaz #${card.numero}: ${card.titulo}`, '-m', motivo.slice(0, 1_000));
+            await git(arvore, 'commit', '-m', `Desfaz #${card.numero}: ${card.titulo}`, '-m', motivo.slice(0, 1_000), '-m', marca);
             await instalarDependencias(arvore, signal);
             await empurrar(arvore, item.nome, alvo, ['origin', `HEAD:refs/heads/${alvo}`], signal);
           } catch (err) {
@@ -450,9 +468,8 @@ export function desfazerNaPrincipal(projeto: Projeto, card: Card, motivo: string
       delete item.principal;
       delete item.antes;
       delete item.pr;
-      feitos.push(item.nome);
+      await guardar();
     }
-    return feitos;
   });
 }
 

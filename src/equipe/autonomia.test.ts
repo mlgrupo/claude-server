@@ -42,6 +42,9 @@ async function ate(condicao: () => unknown, oQue: string): Promise<void> {
 let risco: 'baixo' | 'normal' | 'alto' = 'baixo';
 let arquivo = 'tela.txt';
 let noAr = true;
+let alvos = ['app'];
+/** Dois commits na mesma linha: desfazer duas vezes daria conflito. */
+let doisCommits = false;
 const etapas: string[] = [];
 
 fluxo.usarExecutor(async (p: Pedido) => {
@@ -52,16 +55,21 @@ fluxo.usarExecutor(async (p: Pedido) => {
   else if (ctx.chave === 'missao') {
     ctx.resultado = {
       tipo: 'missao', resumo: 'Muda a tela', analise: 'x', criterios: ['muda'], planoDeTeste: ['abrir'], risco, motivoDoRisco: 'porque sim',
-      subtarefas: [{ papel: 'frontend', titulo: 'Tela', instrucoes: 'x', repos: ['app'], dependeDe: [] }],
+      subtarefas: [{ papel: 'frontend', titulo: 'Tela', instrucoes: 'x', repos: alvos, dependeDe: [] }],
     };
   } else if (ctx.chave === 'teste') {
     ctx.resultado = { tipo: 'veredito', aprovado: true, resumo: 'ok', mudouTela: false, criterios: ctx.card.missao!.criterios.map((criterio) => ({ criterio, ok: true, evidencia: 'vi' })), problemas: [] };
   } else {
-    const pasta = path.join(ctx.pasta, 'app');
-    await fs.mkdir(path.dirname(path.join(pasta, arquivo)), { recursive: true });
-    await fs.appendFile(path.join(pasta, arquivo), `${ctx.chave}\n`);
-    git(pasta, 'add', '-A');
-    git(pasta, 'commit', '-qm', `${ctx.chave}: ${arquivo}`);
+    for (const repo of alvos) {
+      const pasta = path.join(ctx.pasta, repo);
+      await fs.mkdir(path.dirname(path.join(pasta, arquivo)), { recursive: true });
+      for (const vez of doisCommits ? [1, 2] : [0]) {
+        if (vez) await fs.writeFile(path.join(pasta, arquivo), `vez ${vez}\n`);
+        else await fs.appendFile(path.join(pasta, arquivo), `${ctx.chave}\n`);
+        git(pasta, 'add', '-A');
+        git(pasta, 'commit', '-qm', `${ctx.chave}: ${arquivo}`);
+      }
+    }
     ctx.resultado = { tipo: 'tarefa', resumo: 'feito' };
   }
   return { ok: true, passos: 1 };
@@ -83,8 +91,8 @@ before(async () => {
   await fs.writeFile(`${raiz}/semente/README.md`, 'app');
   git(`${raiz}/semente`, 'add', '-A');
   git(`${raiz}/semente`, 'commit', '-qm', 'inicial');
-  git(raiz, 'clone', '-q', '--bare', `${raiz}/semente`, `${raiz}/origem/app`);
-  vigia.usarSinais({ saude: async () => noAr });
+  for (const repo of ['app', 'web']) git(raiz, 'clone', '-q', '--bare', `${raiz}/semente`, `${raiz}/origem/${repo}`);
+  vigia.usarSinais({ saude: async () => noAr, esperar: async () => undefined });
   await initBrain();
   await fluxo.iniciarEquipe();
   const projeto = loja.criarProjeto({ nome: 'App', repos: ['https://git.teste/org/app'], saude: 'https://app.teste/saude' });
@@ -96,6 +104,8 @@ beforeEach(() => {
   risco = 'baixo';
   arquivo = 'tela.txt';
   noAr = true;
+  alvos = ['app'];
+  doisCommits = false;
   etapas.length = 0;
 });
 
@@ -204,9 +214,11 @@ test('mudança no banco não publica sozinha nem se desfaz sozinha', async () =>
 test('o que já estava fora antes de publicar não é culpa do card', async () => {
   arquivo = 'outra.txt';
   const card = novo('Publica com o sistema fora');
-  fluxo.comecarSozinhos(depois(loja.ESPERA_PARA_COMECAR_MS + 1));
   noAr = false;
-  await ate(() => card.coluna === 'concluido', 'publicou');
+  fluxo.comecarSozinhos(depois(loja.ESPERA_PARA_COMECAR_MS + 1));
+  await ate(() => card.comentarios.some((c) => /não está respondendo/.test(c.texto)), 'com o sistema fora, não publica sozinho');
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido', 'publicou com a pessoa');
   await olharComQueda();
   assert.notEqual(card.vigia?.situacao, 'problema');
   assert.equal(card.vigia?.jaEstavaFora, true);
@@ -236,9 +248,134 @@ test('quem marcou o Estagiário aprova: nem no nível 2 o card publica sozinho',
   await fluxo.vigiar(depois(vigia.JANELA_MS + 1));
 });
 
+/** Um card pronto e aprovado por uma pessoa. */
+async function publicado(titulo: string, nome: string, projetoId = 'app'): Promise<Card> {
+  arquivo = nome;
+  const card = loja.criarCard({ titulo, projetoId }, 'painel');
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', `${titulo}: aprovação`);
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido' && !fluxo.equipeOcupada(), `${titulo}: publicou`);
+  return card;
+}
+
+test('dois publicados quase juntos: não dá para saber qual quebrou, então ninguém é desfeito sozinho', async () => {
+  loja.editarProjeto('app', { autonomia: 1 });
+  const a = await publicado('Inocente', 'inocente.txt');
+  const b = await publicado('Culpado', 'culpado.txt');
+  await olharComQueda();
+  for (const c of [a, b]) {
+    assert.deepEqual([c.estado, c.vigia?.situacao], ['erro', 'problema']);
+    assert.match(c.motivo ?? '', /quase junto/);
+  }
+  assert.ok(['inocente.txt', 'culpado.txt'].every((f) => arquivosNaMain().includes(f)));
+
+  // Marcar o Estagiário agora não pode tirar o card da conferência.
+  assert.equal(quadroDoServidor('app').iniciar(a.numero).ok, false);
+  assert.equal(a.vigia?.situacao, 'problema');
+  fluxo.aceitarPublicacao(a);
+  fluxo.aceitarPublicacao(b);
+});
+
+test('nível 2: o segundo card espera a conferência do primeiro para publicar', async () => {
+  const primeiro = await publicado('Primeiro', 'primeiro.txt');
+  loja.editarProjeto('app', { autonomia: 2 });
+  arquivo = 'segundo.txt';
+  const segundo = novo('Segundo');
+  fluxo.comecarSozinhos(depois(loja.ESPERA_PARA_COMECAR_MS + 1));
+  await ate(() => segundo.esperaVez, 'esperou a vez');
+  await fluxo.vigiar();
+  assert.ok(!arquivosNaMain().includes('segundo.txt'));
+  await fluxo.vigiar(depois(vigia.JANELA_MS + 1));
+  assert.equal(primeiro.vigia?.situacao, 'ok');
+  await ate(() => segundo.coluna === 'concluido', 'publicou na vez dele');
+  assert.equal(segundo.esperaVez, undefined);
+  await fluxo.vigiar(depois(vigia.JANELA_MS + 1));
+});
+
+test('do Slack: o que ele não vai tocar não começa sozinho, e nada publica sem aprovação', async () => {
+  const quadro = quadroDoServidor('app');
+  const enviar = (externoId: string, dependeDeGente = false) => quadro.enviar({ titulo: externoId, descricao: 'x', prioridade: 'normal', externoId, autor: 'Ana', links: [], imagens: [], dependeDeGente });
+  const deGente = loja.obterCard(String((await enviar('HOF-2', true)).numero));
+  assert.equal(deGente.iniciarEm, undefined);
+
+  const projeto = loja.obterProjeto('app');
+  const semAmbiente = loja.obterCard(String((await enviar('HOF-3')).numero));
+  assert.ok(semAmbiente.iniciarEm);
+  loja.definirAmbiente('app', 'erro');
+  assert.equal(quadro.iniciar(semAmbiente.numero).ok, false);
+  loja.definirAmbiente('app', 'pronto');
+  assert.deepEqual([semAmbiente.iniciarEm, semAmbiente.pedeAprovacao], [undefined, true]);
+  fluxo.comecarSozinhos(depois(10 * 60_000));
+  assert.deepEqual([deGente.coluna, semAmbiente.coluna], ['backlog', 'backlog']);
+
+  // Ticket do canal, num projeto que publica sozinho: começa, mas espera uma pessoa.
+  arquivo = 'ticket.txt';
+  const doCanal = loja.obterCard(String((await enviar('HOF-4')).numero));
+  assert.equal(projeto.autonomia, 2);
+  fluxo.comecarSozinhos(depois(loja.ESPERA_PARA_COMECAR_MS + 1));
+  await ate(() => doCanal.comentarios.some((c) => /Espero a sua aprovação/.test(c.texto)), 'pediu aprovação');
+  assert.ok(!arquivosNaMain().includes('ticket.txt'));
+  for (const c of [deGente, semAmbiente, doCanal]) await fluxo.removerCard(c);
+});
+
+test('reinício no meio: publicar lembra de onde voltar, e desfazer não tenta duas vezes', async () => {
+  loja.editarProjeto('app', { autonomia: 1 });
+  doisCommits = true;
+  const card = await publicado('Cai no meio', 'cai.txt');
+  const item = () => card.entrega!.repos[0];
+  const { principal, antes } = item();
+  assert.ok(principal && antes);
+
+  // O push entrou, e o servidor caiu antes de anotar.
+  Object.assign(item(), { principal: undefined, antes: undefined, enviando: { sha: principal, antes } });
+  Object.assign(card, { coluna: 'aprovacao', vigia: undefined });
+  fluxo.publicarAprovado(card);
+  await ate(() => card.coluna === 'concluido' && !fluxo.equipeOcupada(), 'retomou a publicação');
+  assert.deepEqual([item().principal, item().antes, item().enviando], [principal, antes, undefined]);
+
+  // Desfez na main, e o servidor caiu antes de anotar.
+  const retrato = structuredClone(card);
+  fluxo.desfazerPublicacao(card, 'Quebrou.');
+  await ate(() => card.coluna === 'aprovacao' && !fluxo.equipeOcupada(), 'desfez e consertou');
+  const desfeitas = () => naMain().filter((s) => /^Desfaz #\d+: Cai no meio/.test(s)).length;
+  assert.equal(desfeitas(), 1);
+  Object.assign(card, { coluna: 'concluido', estado: 'rodando', entrega: retrato.entrega, desfeitos: 0, vigia: { ...retrato.vigia, situacao: 'desfazendo' } });
+  fluxo.desfazerPublicacao(card, 'Quebrou.');
+  await ate(() => card.coluna === 'aprovacao' && !fluxo.equipeOcupada(), 'retomou o desfazer');
+  assert.equal(desfeitas(), 1, 'não desfez de novo');
+  assert.ok(!arquivosNaMain().includes('cai.txt'));
+  await fluxo.removerCard(card);
+});
+
+test('desfazer mexe só na última publicação do card', async () => {
+  const projeto = loja.criarProjeto({ nome: 'Duplo', repos: ['https://git.teste/org/app', 'https://git.teste/org/web'], saude: 'https://app.teste/saude' });
+  fluxo.prepararAmbiente(projeto);
+  await ate(() => projeto.ambiente.status === 'pronto' && !fluxo.equipeOcupada(), 'ambiente');
+  alvos = ['app', 'web'];
+  const card = await publicado('Nos dois', 'nos-dois.txt', projeto.id);
+  await fluxo.vigiar(depois(vigia.JANELA_MS + 1));
+  assert.equal(card.vigia?.situacao, 'ok');
+
+  alvos = ['web'];
+  arquivo = 'ajuste.txt';
+  fluxo.moverCard(card, 'orquestrador');
+  await ate(() => card.coluna === 'aprovacao' && card.estado === 'parado', 'ajuste pronto');
+  fluxo.moverCard(card, 'concluido');
+  await ate(() => card.coluna === 'concluido' && !fluxo.equipeOcupada(), 'ajuste publicado');
+  await olharComQueda();
+  noAr = true;
+  await ate(() => card.coluna === 'aprovacao' && !fluxo.equipeOcupada(), 'desfez e consertou');
+  const noWeb = git(`${raiz}/origem/web`, 'ls-tree', '--name-only', '-r', 'main').split('\n');
+  assert.ok(noWeb.includes('nos-dois.txt') && !noWeb.includes('ajuste.txt'));
+  assert.ok(arquivosNaMain().includes('nos-dois.txt'), 'o que funcionava há dias continua no ar');
+  await fluxo.removerCard(card);
+});
+
 test('publicar sozinho: a lista do que precisa de uma pessoa', () => {
+  loja.editarProjeto('app', { autonomia: 2 });
   const projeto = { ...loja.obterProjeto('app'), autonomia: 2 as const, saude: 'https://x' };
-  const card = { missao: { risco: 'baixo' } } as unknown as Card;
+  const card = { origem: 'painel', missao: { risco: 'baixo' } } as unknown as Card;
   const ver = (arquivos: string[], extra: Partial<Card> = {}, linhas = 10, perguntas = 0) => porqueNaoPublicaSozinho({ ...card, ...extra }, projeto, { arquivos, linhas }, perguntas);
   assert.equal(ver(['app/src/tela.tsx']), undefined);
   // O nome do repositório não conta, só o caminho dentro dele.
@@ -252,7 +389,7 @@ test('publicar sozinho: a lista do que precisa de uma pessoa', () => {
   assert.match(ver([])!, /tamanho/);
   assert.match(ver(['app/a.ts'], {}, 1, 1)!, /pergunta/);
   assert.match(ver(['app/a.ts'], { missao: undefined })!, /risco/);
-  for (const e of [{ rotina: 'skills' }, { rotina: 'dependencias' }, { pedeAprovacao: true }, { desfeitos: 1 }] as Partial<Card>[]) assert.ok(ver(['app/a.ts'], e));
+  for (const e of [{ rotina: 'skills' }, { rotina: 'dependencias' }, { rotina: 'erros' }, { origem: 'webhook' }, { pedeAprovacao: true }, { desfeitos: 1 }] as Partial<Card>[]) assert.ok(ver(['app/a.ts'], e));
 });
 
 // ---- Rotinas ----

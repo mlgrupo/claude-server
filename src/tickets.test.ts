@@ -7,6 +7,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
 import { config } from './config.js';
+import { ErroDeAgente } from './agentes.js';
 import { criarAtendimento, criarPesquisador, type Decisao, type EventoDoSlack } from './estagiario.js';
 import { criarSlack, escreverTexto, type ArquivoDoSlack, type Slack } from './slack.js';
 import { CODIGO_DE_TAREFA, type ChamarHofOS } from './tarefas.js';
@@ -701,6 +702,27 @@ test('pesquisa: só o time pede, uma por vez, e o relatório vai como arquivo na
   assert.match(arquivos[0].nome, /^fulana-de-tal-\d{4}-\d\d-\d\d\.html$/);
   assert.equal(m.enviados[0].comentario, '<@UDEV> Achei, tudo certo &lt;!channel&gt;.');
   assert.doesNotMatch(arquivos[0].conteudo.toString(), /<script/);
+});
+
+test('pesquisa: o reinício no meio não deixa ninguém esperando, e ela não recomeça para sempre', async (t) => {
+  const m = await montar(t);
+  m.slack.enviarArquivos = async (_c, thread, a, comentario) => void m.enviados.push({ thread, nomes: a.map((x) => x.nome), comentario });
+  const arquivo = path.join(m.deps.pasta, 'pesquisas.json');
+  const relatorio = { titulo: 'Fulana', subtitulo: '', resumo: [], numeros: [], secoes: [], naoAchei: [], mensagem: 'Pronto.' };
+  const criar = (fazer: () => Promise<typeof relatorio>) => criarPesquisador(m.slack, 'todos', async () => undefined, fazer, arquivo);
+  const caindo = async (): Promise<typeof relatorio> => { throw new ErroDeAgente(503, 'desligando', 'o servidor está reiniciando'); };
+  const naFila = async () => JSON.parse(await fs.readFile(arquivo, 'utf8')) as unknown[];
+
+  await criar(caindo)({ canal: 'C1', thread: '1.0', nome: 'Dev', texto: 'tudo sobre a Fulana', usuario: 'UDEV' });
+  assert.deepEqual([m.falas.length, (await naFila()).length], [1, 1], 'só avisou que ia pesquisar, e guardou o pedido');
+  await criar(async () => relatorio).retomar();
+  assert.deepEqual([m.falas.length, m.enviados.length, (await naFila()).length], [1, 1, 0]);
+
+  await criar(caindo)({ canal: 'C1', thread: '1.0', nome: 'Dev', texto: 'de novo', usuario: 'UDEV' });
+  await criar(caindo).retomar();
+  await criar(async () => assert.fail('já tentou duas vezes')).retomar();
+  assert.match(m.falas.at(-1)!.texto, /<@UDEV> Fui reiniciado/);
+  assert.equal((await naFila()).length, 0);
 });
 
 test('marcação com o modelo fora do ar espera em silêncio, sem registrar conversa como ticket', async (t) => {

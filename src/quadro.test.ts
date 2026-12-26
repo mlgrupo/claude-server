@@ -44,7 +44,8 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   assert.deepEqual(quadro.situacao(numero), { coluna: 'backlog', estado: 'parado', motivo: undefined, desfeitos: 0, acompanha: false });
   // Sem ambiente de teste, ele não começa: fica no Backlog, com o motivo.
   assert.match(JSON.stringify(quadro.iniciar(numero)), /"ok":false.*ambiente/);
-  assert.deepEqual([card.coluna, card.pedeAprovacao], ['backlog', undefined]);
+  // Se alguém arrastar depois, quem pediu no Slack continua conferindo antes de publicar.
+  assert.deepEqual([card.coluna, card.pedeAprovacao], ['backlog', true]);
   // O que escreverem na thread é a resposta.
   await quadro.comentar(numero, { autor: 'Leidi', texto: 'a do mês', imagens: [] });
   assert.deepEqual([card.comentarios.at(-1)?.tipo, card.comentarios.at(-1)?.autor, quadro.perguntas(numero).length], ['resposta', 'Leidi', 0]);

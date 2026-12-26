@@ -24,6 +24,9 @@ export function porqueNaoPublicaSozinho(card: Card, projeto: Projeto, mudanca: {
   if (projeto.autonomia !== 2) return 'este projeto pede aprovação';
   if (!projeto.saude) return 'sem o endereço de saúde do sistema, eu não saberia se quebrei algo';
   if (card.pedeAprovacao) return 'quem pediu no Slack vai conferir';
+  // Texto de fora virou código: antes de ir para o ar, alguém lê.
+  if (card.origem === 'webhook') return 'o pedido veio de fora do painel';
+  if (card.rotina === 'erros') return 'o pedido nasceu de uma mensagem de erro, que pode ter texto de fora';
   if (card.rotina === 'skills' || card.rotina === 'dependencias') return 'atualização de código de terceiros sempre passa por uma pessoa';
   if (card.desfeitos) return 'este card já quebrou algo ao ser publicado';
   if (perguntas) return 'há pergunta sem resposta neste card';

@@ -24,7 +24,6 @@ Foto de **26/12/2026**. Atualize ou apague cada item quando mudar.
 | Alta | Fazer o merge de `feat/autonomia` e ligar o que ela traz | Tudo vem desligado: autonomia, endereço de saúde e rotinas são por projeto | Tela **Projetos**, começando por um projeto pequeno |
 | Média | Ligar *Wait for CI* no Railway | Sem isso, um push na `main` vai para produção mesmo com teste quebrado | *Settings* do serviço no Railway |
 | Média | Ligar o backup do volume no Railway | A cópia diária mora no mesmo volume | [Dados](../arquitetura/dados.md) |
-| Média | Fazer a pesquisa sobreviver a um deploy | Hoje ela se perde, e a pessoa pede de novo | `criarPesquisador`, em `src/estagiario.ts` |
 | Média | Não fazer deploy quando só muda documentação | Todo push reinicia o servidor | `build.watchPatterns` no `railway.json`: [Railway](../infra/railway.md) |
 | Baixa | Apagar `AGENTES_LIMITE_AUTOMATICO` e `AGENTES_LIMITE_TELA` do Railway | O código não lê mais nenhuma das duas | [Variáveis](../infra/variaveis.md) |
 | Baixa | Apagar os branches `equipe-kanban` e `estagiario-slack` | Já estão inteiros na `main` | [Git](../infra/git.md) |

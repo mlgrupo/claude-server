@@ -19,7 +19,7 @@ import type { Request, Response } from 'express';
 import { ErroDeAgente } from './agentes.js';
 import { buscarNoCerebro } from './cerebro.js';
 import { config } from './config.js';
-import { listarProjetos } from './equipe/loja.js';
+import { gravar, listarProjetos } from './equipe/loja.js';
 import { resumoDaSemana } from './equipe/rotinas.js';
 import { ABRIR_TICKET, JANELA_DO_TICKET, inicio, janelaDoTicket, lerEnvio } from './formulario.js';
 import { perguntarAoModelo } from './modelo.js';
@@ -317,16 +317,50 @@ export interface PedidoDePesquisa {
   conversa?: string[];
 }
 
+interface PesquisaAberta extends PedidoDePesquisa {
+  tentativas: number;
+}
+
 export function criarPesquisador(
   slack: Slack,
   quem: 'time' | 'todos' | 'off' = config.estagiarioPesquisa,
   time: () => Promise<{ pessoas: string[] } | undefined> = grupoDoTime(slack),
   fazer: (p: { pedido: string; nome: string; conversa?: string[] }) => Promise<Relatorio> = pesquisar,
+  /** As pesquisas em andamento (o pedido, nunca o resultado), para um reinício não deixar ninguém esperando. */
+  arquivo?: string,
 ) {
   const pesquisando = new Set<string>();
-  return async function atenderPesquisa(p: PedidoDePesquisa): Promise<void> {
-    const marca = p.usuario && /^[UW][A-Z0-9]{2,}$/.test(p.usuario) ? `<@${p.usuario}> ` : '';
-    const falar = (t: string) => slack.responder(p.canal, `${marca}${t}`, p.thread);
+  const abertas = new Set<PesquisaAberta>();
+  const guardar = async () => {
+    if (arquivo) await gravar(arquivo, () => JSON.stringify([...abertas]), 0o600).catch((err: Error) => console.error('[estagiario] pesquisas em andamento:', err.message));
+  };
+  const marcaDe = (p: PedidoDePesquisa) => (p.usuario && /^[UW][A-Z0-9]{2,}$/.test(p.usuario) ? `<@${p.usuario}> ` : '');
+  const falarCom = (p: PedidoDePesquisa) => (t: string) => slack.responder(p.canal, `${marcaDe(p)}${t}`, p.thread);
+
+  async function fazerEEnviar(p: PesquisaAberta): Promise<void> {
+    abertas.add(p);
+    pesquisando.add(p.usuario ?? '');
+    await guardar();
+    try {
+      const r = await fazer({ pedido: p.texto, nome: p.nome, conversa: p.conversa });
+      // O arquivo só existe na conversa: não fica no servidor nem ganha link.
+      const html = Buffer.from(desenharRelatorio(r, p.nome), 'utf8');
+      const recado = formatar(r.mensagem.trim().slice(0, 400) || 'Aqui está o que encontrei.', new Map());
+      await slack.enviarArquivos(p.canal, p.thread, [{ nome: nomeDoArquivo(r.titulo), conteudo: html }], `${marcaDe(p)}${recado}`);
+    } catch (err) {
+      // O servidor vai cair: ao voltar, a pesquisa recomeça sozinha.
+      if (arquivo && err instanceof ErroDeAgente && err.codigo === 'desligando') return;
+      console.error('[estagiario] pesquisa:', (err as Error).message);
+      await falarCom(p)(err instanceof ErroDeAgente && err.status === 429 ? 'Tem muita coisa na fila agora. Me pede de novo daqui a uns minutos?' : 'Não consegui terminar a pesquisa. Tenta de novo daqui a pouco.').catch(() => undefined);
+    } finally {
+      pesquisando.delete(p.usuario ?? '');
+    }
+    abertas.delete(p);
+    await guardar();
+  }
+
+  async function atenderPesquisa(p: PedidoDePesquisa): Promise<void> {
+    const falar = falarCom(p);
     const usuario = p.usuario ?? '';
     if (quem === 'off') return void (await falar('As pesquisas no HofOS estão desligadas.'));
     if (quem === 'time' && !(await time())?.pessoas.includes(usuario)) {
@@ -334,20 +368,32 @@ export function criarPesquisador(
     }
     if (pesquisando.has(usuario)) return void (await falar('Ainda estou na sua pesquisa anterior. Termino ela e você me pede de novo?'));
     pesquisando.add(usuario);
-    try {
-      await falar('Vou pesquisar no HofOS. Leva alguns minutos e mando aqui.');
-      const r = await fazer({ pedido: p.texto, nome: p.nome, conversa: p.conversa });
-      // O arquivo só existe na conversa: não fica no servidor nem ganha link.
-      const html = Buffer.from(desenharRelatorio(r, p.nome), 'utf8');
-      const recado = formatar(r.mensagem.trim().slice(0, 400) || 'Aqui está o que encontrei.', new Map());
-      await slack.enviarArquivos(p.canal, p.thread, [{ nome: nomeDoArquivo(r.titulo), conteudo: html }], `${marca}${recado}`);
-    } catch (err) {
-      console.error('[estagiario] pesquisa:', (err as Error).message);
-      await falar(err instanceof ErroDeAgente && err.status === 429 ? 'Tem muita coisa na fila agora. Me pede de novo daqui a uns minutos?' : 'Não consegui terminar a pesquisa. Tenta de novo daqui a pouco.').catch(() => undefined);
-    } finally {
+    await falar('Vou pesquisar no HofOS. Leva alguns minutos e mando aqui.').catch((err: Error) => {
       pesquisando.delete(usuario);
+      throw err;
+    });
+    await fazerEEnviar({ ...p, tentativas: 1 });
+  }
+
+  /** Ao subir: refaz o que o reinício interrompeu, uma vez só. */
+  async function retomar(): Promise<void> {
+    if (!arquivo) return;
+    const paradas = await fs.readFile(arquivo, 'utf8').then((s) => JSON.parse(s) as PesquisaAberta[], () => []);
+    // Todas de uma vez na lista: se cair de novo na primeira, as outras não se perdem.
+    for (const p of paradas) abertas.add(p);
+    for (const p of paradas) {
+      if (p.tentativas < 2) {
+        p.tentativas++;
+        await fazerEEnviar(p);
+        continue;
+      }
+      await falarCom(p)('Fui reiniciado no meio da sua pesquisa e não consegui terminar. Me pede de novo?').catch(() => undefined);
+      abertas.delete(p);
+      await guardar();
     }
-  };
+  }
+
+  return Object.assign(atenderPesquisa, { retomar });
 }
 
 /** Quem aprova e pesquisa: o grupo ESTAGIARIO_TIME. Undefined sem o grupo, ou sem a permissão de ler. */
@@ -703,7 +749,8 @@ export function iniciarEstagiario(): void {
   const slack = criarSlack(config.slackBotToken);
   const { hofosMcpUrl, hofosMcpToken } = config;
   const time = grupoDoTime(slack);
-  const pesquisarPara = config.estagiarioPesquisa === 'off' ? undefined : criarPesquisador(slack);
+  const pesquisarPara = config.estagiarioPesquisa === 'off' ? undefined : criarPesquisador(slack, undefined, undefined, undefined, path.join(config.appDir, 'pesquisas.json'));
+  pesquisarPara?.retomar().catch((err: Error) => console.error('[estagiario] pesquisas interrompidas:', err.message));
   if (config.estagiarioTickets.length || config.estagiarioTime) {
     const aFonte = fonte;
     const quemResponde = estagiario;

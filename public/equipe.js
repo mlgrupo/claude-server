@@ -652,7 +652,7 @@ const equipe = (() => {
     const publicando = card.coluna === 'aprovacao' && card.estado === 'rodando';
     const destino = destinoDe(faltaPublicar);
     const vigia = card.coluna === 'concluido' ? card.vigia?.situacao : undefined;
-    const daParaDesfazer = card.coluna === 'concluido' && card.estado !== 'rodando' && (card.entrega?.repos ?? []).some((r) => r.principal && r.antes);
+    const daParaDesfazer = card.coluna === 'concluido' && card.estado !== 'rodando' && (card.entrega?.repos ?? []).some((r) => r.principal && r.antes && !r.antiga);
     const publicar = acao(async () => {
       aberto.card = await enviar(`/cards/${card.id}/publicar`);
       pintarCard();

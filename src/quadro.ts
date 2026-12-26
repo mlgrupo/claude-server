@@ -40,13 +40,21 @@ function tentar(fazer: () => void): { ok: true } | { ok: false; motivo: string }
   }
 }
 
+/** Mesmo num projeto com autonomia, este só anda se alguém arrastar. */
+function segurar(card: Card): void {
+  if (!card.iniciarEm) return;
+  delete card.iniciarEm;
+  salvarCard(card);
+}
+
 /** O card que o Estagiário tocou, ou que começou sozinho: é ele quem acompanha até o fim. */
 const acompanha = (card: Card) => Boolean(card.pedeAprovacao || card.sozinho);
 
 export function quadroDoServidor(padrao: string): Quadro {
   return {
-    async enviar({ imagens, projeto, ...dados }) {
+    async enviar({ imagens, projeto, dependeDeGente, ...dados }) {
       const { card } = receberCard({ ...dados, projeto: projeto ?? padrao });
+      if (dependeDeGente) segurar(card);
       // Uma tentativa anterior pode ter criado o card e caído antes das imagens.
       if (imagens.length && !card.comentarios.some((c) => c.prints?.length)) {
         const prints = await guardarImagens(card, imagens);
@@ -72,12 +80,17 @@ export function quadroDoServidor(padrao: string): Quadro {
     iniciar(numero) {
       const card = acharCard(String(numero));
       if (!card) return { ok: false, motivo: 'o card foi apagado' };
-      return tentar(() => {
-        // Já em andamento, ele só passa a acompanhar.
+      // Tirar o card daqui agora cancelaria a conferência, e uma queda passaria batida.
+      if (['olhando', 'problema', 'desfazendo'].includes(card.vigia?.situacao ?? '')) return { ok: false, motivo: 'a última publicação deste card ainda está sendo conferida' };
+      card.pedeAprovacao = true;
+      // Já em andamento, ele só passa a acompanhar.
+      const feito = tentar(() => {
         if (card.coluna === 'backlog' || card.coluna === 'concluido') moverCard(card, 'orquestrador');
-        card.pedeAprovacao = true;
-        salvarCard(card);
       });
+      // Ele vai dizer que não conseguiu e chamar alguém: o card não pode começar sozinho depois.
+      if (!feito.ok) segurar(card);
+      salvarCard(card);
+      return feito;
     },
     aprovacao(numero) {
       const card = acharCard(String(numero));

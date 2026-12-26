@@ -30,7 +30,7 @@ A regra que resume tudo: **a senha e o `API_TOKEN` equivalem a um terminal no se
 ## O que ficou mais exposto com a autonomia
 
 - **Qualquer colega no Slack faz um agente com terminal trabalhar** ao marcar o Estagiário. Convidados, gente de fora e canais compartilhados com outra empresa continuam sem atendimento, e nada vai para a `main` sem o clique de alguém do time.
-- **A rotina de erros leva a mensagem do erro para um agente com terminal.** Ela pode ter texto digitado por terceiros. Vai marcada como dado, com os segredos cobertos, e a mudança segue as regras de publicação do projeto.
+- **A rotina de erros leva a mensagem do erro para um agente com terminal.** Ela pode ter texto digitado por terceiros. Vai marcada como dado, com os segredos cobertos, e nada disso é publicado sem uma pessoa aprovar, em nenhum nível de autonomia.
 - **O relatório da pesquisa tem dados de clientes.** Ele fica na conversa em que foi pedido: quem está no canal vê.
 
 ## Cuidados do dia a dia

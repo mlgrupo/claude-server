@@ -79,6 +79,8 @@ O preço previsto na especificação era este: sem a assinatura, tudo que depend
 | 39 | O relatório da pesquisa não fica no servidor nem ganha link | Tem dado de cliente. Existe só na conversa em que foi pedido |
 | 40 | Skill e biblioteca atualizadas pela rotina sempre esperam aprovação | É código de terceiros que roda com poder total no servidor. Complementa a decisão 28 |
 | 41 | Ficou fora: alerta de saúde do Codex e plano B quando a assinatura cai | Não entrou nesta etapa. Continua em [Estado atual](../projeto/estado-atual.md) |
+| 42 | Com dois cards publicados quase juntos, não desfaz sozinho, e o que publica sozinho espera a vez | A queda aparece igual para os dois. Desfazer o errado tira do ar o que funcionava e deixa o defeito |
+| 43 | Pedido que veio do Slack, de webhook ou de um erro de produção nunca é publicado sem uma pessoa | É texto de fora virando código. Uma instrução escondida nele não pode chegar à `main` sozinha |
 
 ## Substituídas
 
