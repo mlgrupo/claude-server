@@ -25,11 +25,14 @@ Um processo Node só (`src/server.ts`) serve a API, o front, o terminal, o kanba
 | | `contas.ts`, `conta-cli.ts` | Troca de conta do Claude, do Codex e do Gemini |
 | | `limites.ts` | Freios de memória, processos e processadores |
 | Slack | `slack.ts` | Assinatura, eventos e chamadas ao Slack |
-| | `estagiario.ts` | Conversa e respostas |
+| | `estagiario.ts` | Conversa, e a escolha entre responder, assumir e pesquisar |
 | | `formulario.ts` | Janela do `/ticket` e aba Início |
 | | `tickets.ts` | Vida do ticket, tentativas e avisos |
-| | `tarefas.ts` | Chamadas ao HofOS (só quatro ferramentas) |
+| | `revisao.ts` | Pedido de revisão na thread, com os botões de aprovar e pedir ajuste |
+| | `pesquisa.ts`, `relatorio.ts` | Pesquisa no HofOS, só leitura, e o HTML que sai dela |
+| | `tarefas.ts` | Chamadas ao HofOS |
 | | `quadro.ts` | Ponte entre os tickets e o kanban |
+| Dados | `backup.ts` | Cópia diária em `/data/backups` |
 | Escritório | `escritorio.ts` | Sobe o Habblaud e o portão |
 
 ## `src/equipe/` (o kanban)
@@ -42,6 +45,9 @@ Um processo Node só (`src/server.ts`) serve a API, o front, o terminal, o kanba
 | `executor.ts` | Abre a sessão do Claude de cada etapa |
 | `ferramentas.ts` | O que o agente pode fazer no card: comentar, perguntar, anexar print, entregar |
 | `repos.ts` | Clones, worktrees, branches, pull requests e publicação |
+| `autonomia.ts` | O que pode ser publicado sem uma pessoa |
+| `vigia.ts` | Confere se a publicação quebrou o sistema |
+| `rotinas.ts` | Trabalho que o sistema procura sozinho, e o resumo da semana |
 | `memoria.ts` | Mapa, ambiente, decisões e entregas de cada projeto |
 | `loja.ts` | Gravação em disco |
 | `rotas.ts`, `webhooks.ts` | API do kanban e avisos para fora |

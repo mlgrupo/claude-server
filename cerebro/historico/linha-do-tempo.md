@@ -59,4 +59,4 @@ Depois disso, um mês sem commits.
 
 - **22/12:** novo deploy do mesmo código. O Railway registrou o motivo como `migrate`.
 - **23 a 25/12:** [parada dos agentes do HofOS](incidentes.md).
-- **26/12:** este cérebro.
+- **26/12:** este cérebro. No mesmo dia, em `feat/autonomia`: autonomia por risco, vigia com desfazer, rotinas, cópia diária, CI, menos prints e o Estagiário que assume pedidos, chama para revisar e pesquisa no HofOS.

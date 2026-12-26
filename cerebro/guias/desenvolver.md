@@ -28,15 +28,7 @@ npm run typecheck
 npm test
 ```
 
-**No Windows, 28 dos 106 testes falham** mesmo com o código certo (conferido em 26/12, no commit `81b3712`):
-
-| Arquivo | Falhas | Motivo |
-|---|---|---|
-| `src/equipe/fluxo.test.ts` | 23 | O teste monta uma configuração do git com o caminho do Windows, e as barras invertidas a quebram |
-| `src/cerebro.test.ts` | 4 | O mesmo |
-| `src/tickets.test.ts` | 1 | O teste lê um arquivo enquanto o código o renomeia, e o Windows não deixa (`EPERM`) |
-
-Trocando as barras por `/` na linha `const raiz = …` dos dois primeiros, eles passam (4 de 4 e 28 de 28). A correção não foi aplicada. O resultado em Linux ainda não foi conferido.
+São 127 testes, e todos passam no Windows (26/12). O `src/equipe/fluxo.test.ts` usa git de verdade e leva pouco mais de um minuto. Em Linux, quem roda é a CI, a cada pull request.
 
 ## Mudanças comuns
 
@@ -45,14 +37,16 @@ Trocando as barras por `/` na linha `const raiz = …` dos dois primeiros, eles 
 | Criar ou ajustar um perfil da API | `src/agentes.ts` e a tabela do README. Só vagas ou prazo: variável `AGENTES` |
 | Mudar o que um papel da equipe faz | Instruções em `src/equipe/papeis.ts` |
 | Dar uma ação nova aos agentes do kanban | `src/equipe/ferramentas.ts`, tratando o efeito em `fluxo.ts` |
-| Mudar como o Estagiário fala | Instruções em `src/tickets.ts` e `src/estagiario.ts` |
+| Mudar como o Estagiário fala | Instruções em `src/tickets.ts`, `src/estagiario.ts` e `src/revisao.ts` |
+| Mudar o que publica sem aprovação | `src/equipe/autonomia.ts`. A lista é curta de propósito |
+| Criar uma rotina | `src/equipe/rotinas.ts`, o tipo em `tipos.ts` e a tela em `public/equipe.js` |
 | Pedir uma permissão nova no Slack | `slack/manifest.json`, e reinstalar o app |
 | Criar uma tela | `public/`, com o endereço `#/` em `app.js`, conferindo no celular |
 | Criar uma variável | [Variáveis](../infra/variaveis.md) |
 
 ## Regras que não se quebram
 
-- Texto de fora (lead, clínica, Slack) nunca vai para um agente com ferramentas.
+- Texto de fora (lead, clínica) nunca vai para um agente com ferramentas. As duas exceções, decididas, estão em [Segurança](../infra/seguranca.md): o pedido de um colega no Slack e a mensagem de um erro de produção.
 - O servidor não pode perder trabalho em um reinício: grave antes de agir.
 - Não aumente as réplicas: o estado está em arquivos.
 - Não renomeie nada da lista de [nomes antigos](../projeto/glossario.md).

@@ -10,9 +10,9 @@ Servidor que roda o Claude (via [Claude Agent SDK](https://code.claude.com/docs/
 - **Persistente:** conversas, sessões do Claude, cérebro, skills e workspace ficam no volume `/data`.
 - **Terminal no navegador:** um shell `bash` no container, pelo menu *Terminal* da interface, com Claude Code, Codex e Gemini CLI.
 - **Contas:** cada pessoa da equipe entra com a própria conta do Claude, do Codex e do Gemini, e escolhe qual está em uso (menu *Contas*).
-- **Equipe de desenvolvimento:** um kanban em que você arrasta o card para o Orquestrador e o Claude faz o resto: monta a missão, desenvolve (Frontend e Backend), testa no navegador, entrega com prints e, quando você aprova, publica na `main`.
+- **Equipe de desenvolvimento:** um kanban em que você arrasta o card para o Orquestrador e o Claude faz o resto: monta a missão, desenvolve (Frontend e Backend), testa no navegador, entrega e, quando você aprova, publica na `main`. Cada projeto escolhe quanto ela anda sozinha, e se uma publicação quebrar o sistema, ela desfaz.
 - **Agentes especializados:** outros sistemas (o HofOS, por exemplo) chamam `POST /api/v1/agentes/executar`; todos os pedidos usam exclusivamente a assinatura ChatGPT/Codex selecionada em **Contas**, sem fallback para Claude ou API.
-- **Estagiário no Slack:** transforma as mensagens do canal de tickets em tarefas no HofOS e no kanban daqui, e responde a equipe sobre as tarefas em linguagem simples.
+- **Estagiário no Slack:** transforma as mensagens do canal de tickets em tarefas no HofOS e no kanban daqui. Marcado numa conversa, ele assume o pedido e chama o time para revisar, ou pesquisa no HofOS e devolve um relatório.
 - **Escritório:** o [Habblaud](https://github.com/marmottajr/habblaud) (pixel art, MIT) mostra cada agente trabalhando ao vivo, num endereço próprio com login.
 
 ## Como funciona
@@ -34,6 +34,7 @@ Express (src/server.ts) ──► runner (src/runner.ts) ──► Agent SDK ─
 | `/data/brain` | memória de longo prazo (versionada com git) |
 | `/data/home` | HOME do usuário `node`: `~/.claude` (sessões, skills), `~/.codex`, `~/.gemini`, gitconfig, `~/.local`, `~/.npm-global` |
 | `/data/contas` | logins guardados do Claude, do Codex e do Gemini (pasta 700, arquivos 600) |
+| `/data/backups` | cópia diária das conversas, do kanban, dos tickets e do cérebro (as últimas 7), sem logins, segredos, prints e anexos |
 | `/data/app` | conversas do chat e, em `equipe/`, cards, prints, projetos, webhooks e segredos de teste |
 | `/data/workspace/projetos` | clones e pastas de trabalho da equipe |
 
@@ -76,26 +77,48 @@ Backlog ──(você arrasta)──► Orquestrador ──► Desenvolvimento �
 | Orquestrador | 3 | lê o código, escreve a missão (critérios de aceite, subtarefas, plano de teste) e divide o trabalho; não edita código | `writing-plans`, `architecture-patterns`, `architecture-decision-records` |
 | Frontend | 5 | telas, componentes, estilo | `frontend-design`, `react-best-practices`, `composition-patterns`, `web-design-guidelines`, `nextjs-app-router-patterns`, `tailwind-design-system` |
 | Backend | 5 | APIs, banco, regras de negócio | `supabase-postgres-best-practices`, `api-design-principles`, `nodejs-backend-patterns`, `auth-implementation-patterns`, `error-handling-patterns`, `sql-optimization-patterns` |
-| Tester | 3 | sobe o ambiente, testa cada critério e prova com print | `webapp-testing`, `e2e-testing-patterns`, `wcag-audit-patterns` |
+| Tester | 3 | sobe o ambiente e testa cada critério; se a tela mudou, mostra em print | `webapp-testing`, `e2e-testing-patterns`, `wcag-audit-patterns` |
 
 Os devs também têm `test-driven-development` e `receiving-code-review`; devs e Tester, `systematic-debugging` e `verification-before-completion`. Origem, licença e commit de cada skill: [equipe/README.md](equipe/README.md).
 
-- **Projetos:** todo card pertence a um projeto (tela **Projetos**), com um ou mais repositórios. Ao cadastrar, a equipe abre um card que clona tudo, mapeia o código, sobe o ambiente de teste e tira prints. Só depois disso o projeto aceita tarefas.
-- **Você decide quando começa:** card novo, do painel ou de webhook, nasce no Backlog. Nada roda até alguém arrastar para o Orquestrador.
+- **Projetos:** todo card pertence a um projeto (tela **Projetos**), com um ou mais repositórios. Ao cadastrar, a equipe abre um card que clona tudo, mapeia o código, e sobe o ambiente de teste. Só depois disso o projeto aceita tarefas.
+- **Você decide quando começa:** card novo, do painel ou de webhook, nasce no Backlog. Nada roda até alguém arrastar para o Orquestrador, a não ser que o projeto tenha autonomia (abaixo) ou que tenham marcado o Estagiário pedindo.
 - **Dois tipos de pergunta, sempre com opções em botão:**
   - *Técnica* (como fazer, qual padrão): fica no kanban, para o time. O agente diz com o que vai seguir e continua, sem parar. Se a escolha envolver acesso a dados, dinheiro, cliente ou algo difícil de desfazer, ele segue com a opção mais restrita.
   - *Sobre o pedido* (o Orquestrador não tem certeza do que a pessoa quer): o card para em *Esperando resposta* e a pergunta vai para quem pediu. Se o card veio de um ticket, ela vai para a thread do Slack, marcando a pessoa, com as opções em botão. Quando a resposta chega, o Orquestrador continua da mesma conversa. *Seguir sem a resposta* faz ele escolher sozinho.
 - **Responder:** clique numa opção ou escreva nos comentários do card (ou na thread do ticket). A resposta entra na etapa que perguntou; se ela já passou, o Orquestrador confere e só refaz o que mudar. *Pode seguir assim* fecha a pergunta técnica sem interromper ninguém. Concluir o card também fecha, e o pull request lista o que ficou sem resposta.
 - **Ajustes:** em *Sua aprovação*, comente o que mudar e arraste de volta para o Orquestrador.
-- **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com print e com todos os critérios avaliados e aprovados; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
+- **Regras que o sistema confere** (não dependem do agente lembrar): o Tester só aprova com todos os critérios avaliados e aprovados, e com print se a tela mudou (até 3, com legenda do que mudou); sem mudança na tela, não há print; print não entra em documentação nem no repositório; ninguém entrega com mudança sem commit; depois de `EQUIPE_RODADAS` reprovações, o card para e chama você.
 - **Isolamento:** cada card tem a própria pasta (git worktree), branch (`os-devs/<nº>-<título>`); cada subtarefa, faixa de portas e banco de teste próprios.
 - **Tudo ao mesmo tempo:** vários cards andam juntos, e dentro do card o frontend começa junto com o backend, com o contrato da rota escrito nas duas subtarefas (o Tester confere a ligação de verdade). No mesmo repositório do mesmo card, uma subtarefa por vez. Cada missão nova sabe o que os outros cards estão mexendo.
 - **Entrega:** aprovado nos testes, o servidor publica a branch e abre um pull request por repositório no GitHub, para quem quiser ver o código antes. Precisa de acesso de escrita: `gh auth login` e `gh auth setup-git` no Terminal, ou `GH_TOKEN`.
 - **Aprovar publica:** quando você aprova (botão ou arrastar para *Concluído*), o código entra na `main` de cada repositório, por cima do que já está lá, e só então o card vai para *Concluído*. Se a `main` sobe sozinha para produção, a mudança vai para o ar. O push é feito pelo servidor e passa pelas travas do repositório (hook de pre-push), nunca com `--no-verify`. Com mais de um repositório, o primeiro só entra depois que as travas dos outros passarem.
 - **Se o repositório recusar:** trava que barrou (changelog, teste) ou conflito com a `main` devolvem o card para os devs, com a saída, e ele volta para a sua aprovação depois do Tester. Falta de acesso ou `main` protegida param o card com o motivo. Um card fechado sem entrar na `main` mostra isso e tem o botão *Publicar na main*.
+- **Depois de publicar, o servidor olha se quebrou:** por 15 minutos ele confere o endereço de saúde do projeto e os testes e o deploy que o GitHub mostra no commit. Quatro falhas seguidas contam como queda. Aí ele desfaz a publicação com um commit que volta o código e devolve o card aos devs com a causa. Ele não desfaz sozinho quando a mudança mexe no banco (voltar o código não volta os dados), quando parte entrou por fora ou quando o projeto não tem endereço de saúde: nesses casos, o card para e chama você. O botão *Desfazer publicação* faz o mesmo a qualquer hora.
 - **Deploy no meio:** o que estava rodando volta para a fila e continua a mesma sessão.
 - **Cérebro:** cada projeto tem `brain/projetos/<id>/` com `mapa.md`, `ambiente.md`, `decisoes.md` e `entregas.md`, versionados. Toda tarefa nova lê isso antes de começar, e o chat também enxerga. Você registra decisões na tela do projeto.
 - **Ao vivo:** o topo do quadro mostra o que cada agente faz agora, a aba *Trabalho dos agentes* do card mostra passo a passo, e no Escritório cada card vira uma sala.
+
+**Autonomia** (tela **Projetos**, começa desligada):
+
+| Nível | O que a equipe faz sem esperar você |
+|---|---|
+| Nenhuma | Nada: você arrasta o card e aprova |
+| Começa sozinha | Card novo sai do Backlog em instantes. Com risco alto, ela para depois da missão e espera *Pode seguir*. Você aprova antes de publicar |
+| Começa e publica | Além disso, publica o que for de risco baixo e pequeno (até 10 arquivos e 300 linhas). Exige o endereço de saúde |
+
+O Orquestrador diz o risco, mas o servidor confere os arquivos: banco, login, permissão, dinheiro, segredos, bibliotecas, deploy e instruções dos agentes sempre pedem aprovação. Também pedem os cards que vieram de alguém no Slack, os que já quebraram algo e os que têm pergunta em aberto. O nível vale para cards novos: o Backlog antigo não começa a andar.
+
+**Trabalho que ela procura sozinha** (cada projeto marca as suas; vira um card comum, um por vez):
+
+| Rotina | Quando | O que faz |
+|---|---|---|
+| Procurar falhas | Toda semana | Acha até três problemas de verdade, prova com teste e conserta |
+| Atualizar bibliotecas | Toda semana | Primeiro as que têm falha de segurança. Versão grande só é listada |
+| Atualizar as skills dos agentes | Toda semana | Compara as skills com a origem, traz até duas novas e confere o Claude Code, o SDK e o Codex. Marque no projeto do próprio OS-Devs |
+| Consertar erros que se repetem | De hora em hora | Erro que apareceu 5 vezes em 24 horas na produção do HofOS vira card (até 2 por volta e 5 abertos). Marque só no projeto do HofOS; a chave do Estagiário precisa enxergar os erros do sistema |
+
+Skill e biblioteca nova são código de terceiros: esses cards sempre esperam a aprovação de uma pessoa.
 
 **Ambiente de teste.** A imagem traz Chromium (Playwright para Python e o comando `os-devs-print`), PostgreSQL e Redis. As variáveis cadastradas no projeto chegam aos agentes como variáveis de ambiente, ficam em arquivo `600`, não voltam pela API e são mascaradas em comentários, logs e webhooks. Cadastre só credenciais **de teste**: os agentes executam sem pedir aprovação.
 
@@ -222,13 +245,19 @@ Um agente no Slack. A equipe abre os tickets pelo formulário ou num canal, ele 
 - ele posta o pedido no canal de tickets (o primeiro de `ESTAGIARIO_TICKETS`), marcando quem abriu, e sobe os prints na conversa;
 - registra a task no HofOS e o card no kanban do projeto escolhido, como qualquer ticket;
 - a mensagem do pedido mostra em que pé ele está e muda sozinha: *Na fila*, *Em análise*, *Esperando sua resposta*, *Em desenvolvimento*, *Em teste*, *Em revisão final* e *Pronto*;
-- no fim, marca quem pediu, conta o que mudou e manda os prints do teste final (até 6);
+- no fim, marca quem pediu, conta o que mudou e, se a tela mudou, manda os prints (até 3) dizendo o que é cada um;
 - a aba Início do Estagiário lista os tickets de cada pessoa e a situação de cada um.
+
+**Marcar o Estagiário numa conversa:** ele lê a thread e faz uma de três coisas, sempre em mensagens curtas.
+
+- *É um pedido:* cria a task e o card e **já começa**, sem esperar alguém arrastar. Se a equipe tiver dúvida sobre o pedido, ela pergunta na thread. Quando fica pronto e testado, ele chama para revisar **quem o marcou, se for do time** (`ESTAGIARIO_TIME`); se não for, marca o grupo. Se a tela mudou, manda antes o print com o que mudou. A mensagem tem os botões *Aprovar e publicar* e *Pedir ajuste*, e só quem é do grupo consegue clicar. Escrever "pode publicar" não publica: só o botão. Um ajuste escrito na thread volta para a equipe. Se o trabalho travar ou a publicação for desfeita, ele avisa ali.
+- *É uma pesquisa* ("veja tudo que temos no HofOS sobre fulana"): ele consulta o HofOS só para leitura e manda na thread um arquivo HTML com o que importa, números, cadastro, linha do tempo, tabelas, gráficos, a fonte de cada parte e o que não encontrou. O arquivo não fica no servidor nem ganha link. Por trazer dados de clientes, só o grupo do time pode pedir (`ESTAGIARIO_PESQUISA`: `time`, `todos` ou `off`). Ele vê o que a chave `HOFOS_MCP_TOKEN` vê. Um deploy no meio interrompe a pesquisa, e aí é preciso pedir de novo.
+- *É uma pergunta:* ele responde.
 
 **Tickets** (canais de `ESTAGIARIO_TICKETS`): ele lê tudo que entra. Pergunta ele responde, conversa ele deixa passar, e cada pedido vira
 
 1. uma task na Esteira do HofOS, com o Estagiário como responsável: título, contexto, objetivo, critério de conclusão, área, prioridade, prazo (só se a pessoa disser), o pedido original, o link da conversa e os anexos;
-2. um card no Backlog do kanban deste servidor (projeto de `ESTAGIARIO_KANBAN_PROJETO`, padrão `hofos`), com as imagens anexadas. Nenhum agente começa sozinho: uma pessoa arrasta o card;
+2. um card no Backlog do kanban deste servidor (projeto de `ESTAGIARIO_KANBAN_PROJETO`, padrão `hofos`), com as imagens anexadas. Uma pessoa arrasta o card, a não ser que o projeto tenha autonomia ou que tenham marcado o Estagiário;
 3. uma confirmação curta na thread, dizendo o que entendeu do pedido, com uma pergunta se faltar algo essencial.
 
 **Quando fica pronto:** com o card em *Concluído* ou a task concluída no HofOS (o que vier primeiro), ele avisa na thread, uma vez, em um parágrafo simples que conta o que foi feito. Um card cujo código não entrou na `main` ainda não conta como pronto. As mensagens são escritas na hora e variam (ele relê as últimas para não repetir), e nenhuma sai com travessão. Sem o modelo, usa textos prontos em rodízio. O kanban ele confere a cada 30 segundos, o HofOS a cada 5 minutos. Entre a confirmação e esse aviso, só escreve na thread se a equipe tiver uma pergunta (uma vez cada); o que responderem lá vale como resposta no card. Se o card sair de *Concluído*, ele avisa de novo no próximo fim. O que escreverem depois do aviso entra na tarefa e aparece como dúvida na tela Tickets. Ele não muda o status no HofOS: só comenta que o card foi concluído.
@@ -250,18 +279,18 @@ As últimas 12 decisões da tela servem de exemplo para os próximos casos. A te
 
 **Conversa:** ele responde no privado, quando é marcado num canal e, depois disso, na mesma thread (até o próximo deploy). Nos canais de `ESTAGIARIO_CANAIS` lê tudo e responde só o que for para ele. Lê a conversa antes de responder, pergunta de volta quando a mensagem dá para entender de dois jeitos e ajuda com o que for de trabalho: o andamento das tarefas, como uma tela do HofOS funciona, o que um termo quer dizer, como pedir algo ao time. Conhece as tarefas abertas e as entregues nos últimos 7 dias, relidas quando a última leitura passa de 10 minutos; citar um código (HOF-123) abre a tarefa por dentro, mesmo antiga. Para explicar o sistema, consulta as notas dos cofres do Obsidian dos projetos (os mesmos do Cérebro), menos as que falam de segurança, acessos e senhas.
 
-**Limites:** não muda nem conclui tarefa, não marca ninguém e não atende convidados, gente de fora nem canais compartilhados com outra empresa. Tarefas com as etiquetas de `ESTAGIARIO_ETIQUETAS_OCULTAS` (padrão `seguranca`) não entram nas respostas. Como a empresa inteira escreve para ele, ele não usa o agente do chat, que executa comandos: o Codex isolado só escreve o texto, e o servidor faz as chamadas (no HofOS, só buscar, ver, criar e comentar).
+**Limites:** não muda nem conclui tarefa, não publica nada sem o clique de alguém do time, só marca quem pediu e quem revisa, e não atende convidados, gente de fora nem canais compartilhados com outra empresa. Tarefas com as etiquetas de `ESTAGIARIO_ETIQUETAS_OCULTAS` (padrão `seguranca`) não entram nas respostas. Como a empresa inteira escreve para ele, ele não usa o agente do chat, que executa comandos: o Codex isolado só escreve o texto, e o servidor faz as chamadas (no HofOS, buscar, ver, criar e comentar tasks e, na pesquisa, as consultas que o próprio HofOS declara como só leitura).
 
 **Para ligar:**
 
 1. Faça o deploy. O Slack confere o endereço ao criar o app, e ele já responde sem nenhuma variável.
-2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace. Num app que já existe, cole o manifesto em *App Manifest*, salve e clique em *Reinstall to Workspace*: o formulário precisa das permissões `commands` e `files:write`.
+2. Em <https://api.slack.com/apps>, *Create New App → From a manifest*, cole `slack/manifest.json` e instale no workspace. Num app que já existe, cole o manifesto em *App Manifest*, salve e clique em *Reinstall to Workspace*: o formulário precisa de `commands`, os prints e os relatórios, de `files:write`, e a revisão, de `usergroups:read` (para saber quem é do time).
 3. No HofOS, crie o usuário do Estagiário (*Plataforma › Produto › Esteira › Configuração › Equipe*) nas áreas HOF, INF, GER e MPP. Com o login dele, em *Configurações › Conectores de IA*, crie uma chave **com permissão de escrita**: é ela que o deixa como responsável. Para usar a chave de outra pessoa, ponha o e-mail dele em `ESTAGIARIO_RESPONSAVEL`.
 4. No Railway, defina `SLACK_BOT_TOKEN` (*OAuth & Permissions*), `SLACK_SIGNING_SECRET` (*Basic Information*), `HOFOS_MCP_TOKEN` e `ESTAGIARIO_TICKETS` (o id do canal).
 5. Se o projeto do kanban não for o `hofos`, ponha o id dele em `ESTAGIARIO_KANBAN_PROJETO`.
 6. Convide-o nos canais: `/invite @Estagiário`.
 
-**Resumo do dia (opcional):** `ESTAGIARIO_RESUMO=<id do canal>@09:00` posta um resumo simples em dias úteis. Desligado por padrão.
+**Resumo do dia (opcional):** `ESTAGIARIO_RESUMO=<id do canal>@09:00` posta um resumo simples em dias úteis. `ESTAGIARIO_RESUMO_SEMANAL=<id do canal>@17:00` conta, às sextas, o que a equipe de agentes entregou, o que desfez e o que espera alguém. Os dois vêm desligados.
 
 **API** (com `API_TOKEN` ou login): `GET /api/estagiario` mostra se está ligado, quantos tickets registrou e quando leu as tarefas; `POST /api/estagiario/perguntar` com `{"pergunta": "...", "nome": "...", "email": "..."}` devolve a mesma resposta que sairia no Slack.
 

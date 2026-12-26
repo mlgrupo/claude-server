@@ -30,6 +30,9 @@ Abra `https://claude-server-production-bf2fccdc.up.railway.app/health`:
 | Card parado com erro | O card, em *Trabalho dos agentes* | *Tentar de novo* |
 | Card não publica | O motivo no card | Acesso ao GitHub: `gh auth status` no **Terminal** |
 | Estagiário mudo | `GET /api/estagiario` e os logs | Ele foi convidado para o canal? O Codex responde? |
+| Publicação quebrou algo | O card, em *Concluído* | *Desfazer publicação* |
+| Card diz que ninguém conferiu a publicação | **Projetos** | Cadastrar o endereço de saúde do sistema |
+| Estagiário não chama ninguém para revisar | Os logs, por `usergroups` | Reinstalar o app do Slack com `usergroups:read` e conferir `ESTAGIARIO_TIME` |
 | Tela Cérebro sem as notas de um projeto | **Projetos** | O repositório precisa estar cadastrado e ter `.obsidian/` na raiz |
 
 ## Dar mais vagas ao `rapido`
@@ -52,6 +55,20 @@ railway logs --since 2h | grep "→ erro"
 ```
 
 Cada linha de agente traz perfil, assunto, empresa, resultado e tempos. **Ela tem nome de cliente**: não cole em lugar público.
+
+## Frear a autonomia
+
+Em **Projetos**, volte a autonomia para o primeiro nível e desmarque as rotinas. Vale na hora para os cards novos. Um card que já anda para com *Parar*.
+
+## Voltar um arquivo do backup
+
+No **Terminal**, veja as cópias em `/data/backups` e abra a do dia numa pasta à parte, nunca por cima da atual:
+
+```sh
+mkdir /tmp/copia && tar -xzf /data/backups/os-devs-AAAA-MM-DD.tar.gz -C /tmp/copia
+```
+
+Compare antes de trocar qualquer arquivo. O servidor guarda o kanban na memória e grava por cima: a troca só vale se ele reiniciar logo depois, e com a equipe parada.
 
 ## Voltar uma versão
 

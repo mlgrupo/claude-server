@@ -11,9 +11,9 @@ O OS-Devs é um servidor que mantém agentes de IA trabalhando sozinhos para a R
 | Parte | O que faz | Quem usa | Assinatura |
 |---|---|---|---|
 | **Chat e terminal** | O Claude executa qualquer tarefa no servidor, sem pedir aprovação, e guarda o que aprendeu | Devs | Claude |
-| **Equipe de desenvolvimento** | Um kanban: o card vira missão, código, teste com print e publicação na `main` | Devs | Claude |
+| **Equipe de desenvolvimento** | Um kanban: o card vira missão, código, teste e publicação na `main`. Se quebrar, ela desfaz | Devs | Claude |
 | **Agentes especializados** | Uma API que o HofOS chama para análises, resumos, roteiros e o chat interno | HofOS | ChatGPT/Codex |
-| **Estagiário** | Recebe tickets no Slack, registra no HofOS e no kanban e avisa quando fica pronto | Empresa toda | ChatGPT/Codex |
+| **Estagiário** | No Slack: recebe tickets, assume o pedido quando o marcam, chama para revisar e pesquisa no HofOS | Empresa toda | ChatGPT/Codex |
 | **Escritório** | Mostra os agentes trabalhando ao vivo, em pixel art | Devs | Não usa |
 
 As duas assinaturas são separadas. Se a do Codex para, param o HofOS e o Estagiário, mas o chat e a equipe continuam, e vice-versa.
@@ -22,7 +22,7 @@ As duas assinaturas são separadas. Se a do Codex para, param o HofOS e o Estagi
 
 ```
 Slack ──ticket──► Estagiário ──► task no HofOS
-                      └────────► card no Backlog ──(pessoa arrasta)──► Equipe ──► PR ──(pessoa aprova)──► main
+                      └────────► card no Backlog ──(pessoa arrasta ou autonomia)──► Equipe ──► PR ──(pessoa aprova)──► main
 HofOS ──POST /api/v1/agentes/executar──► fila por perfil ──► Codex isolado ──► resposta
 Navegador ──► chat / terminal / kanban ──► Claude
 ```

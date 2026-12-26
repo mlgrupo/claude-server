@@ -32,6 +32,8 @@ O total ao mesmo tempo é 10, e a fila automática de cada perfil aceita o dobro
 
 ## O que o Estagiário pode fazer no HofOS
 
-Só quatro ações: buscar tasks, ver uma task, criar e comentar. Ele não muda status nem conclui.
+Nas tasks: buscar, ver, criar e comentar. Ele não muda status nem conclui.
+
+Na pesquisa e na rotina de erros, só consultas. `src/pesquisa.ts` aceita uma ferramenta se o HofOS a declara como só leitura **e** se o nome começa com um verbo de leitura, menos as de credencial, webhook e senha. Ele enxerga o que enxerga a pessoa dona da chave `HOFOS_MCP_TOKEN`.
 
 Para mudar o formato da resposta da API, combine antes com quem cuida do HofOS: ele lê os eventos `system/init` e `result` que o servidor imita. O passo a passo de cada caminho está em [Fluxos](fluxos.md).

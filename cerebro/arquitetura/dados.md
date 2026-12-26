@@ -21,8 +21,9 @@ Não há banco de dados. Tudo que precisa durar fica no volume `/data`; o resto 
 | `/data/workspace` | Área de trabalho do chat | Perde o que não foi para o GitHub |
 | `/data/workspace/projetos` | Clones e worktrees da equipe | É refeito a partir do GitHub |
 | `/data/agentes` | Pastas temporárias do Codex e a última leitura de uso da assinatura Claude | Nada importante |
+| `/data/backups` | Cópia diária (`src/backup.ts`), as últimas 7 | Perde a chance de voltar um arquivo |
 
-Não encontrei rotina de backup do volume no código. Se existe uma no Railway, registre em [Railway](../infra/railway.md).
+A cópia diária leva conversas, kanban, tickets e cérebro. Ficam de fora logins, segredos, prints e anexos. Ela mora **no mesmo volume**: serve para arquivo apagado ou corrompido, não para a perda do volume. Para isso, é preciso ligar o backup do Railway ([Railway](../infra/railway.md)). Para voltar um arquivo, veja [Operar](../guias/operar.md).
 
 ## Os três "cérebros"
 

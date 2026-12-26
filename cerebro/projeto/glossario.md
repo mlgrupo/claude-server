@@ -16,7 +16,10 @@ atualizado: 2026-12-26
 | **Escritório** | A tela em pixel art com os agentes trabalhando |
 | **Equipe** | Orquestrador, Frontend, Backend e Tester, os agentes do kanban |
 | **Missão** | O plano que o Orquestrador escreve: critérios de aceite, subtarefas e plano de teste |
-| **Veredito** | A decisão do Tester sobre cada critério, com print |
+| **Veredito** | A decisão do Tester sobre cada critério, com print se a tela mudou |
+| **Autonomia** | O quanto a equipe anda num projeto sem esperar uma pessoa |
+| **Vigia** | A conferência dos 15 minutos depois de publicar |
+| **Rotina** | Trabalho que o sistema procura sozinho e transforma em card |
 | **Rodada** | Cada reprovação do Tester. Na terceira, o card para e chama uma pessoa |
 | **Perfil** | Tipo de agente da API (`rapido`, `analista`…). Muda fila, vagas e prazo, não o modelo |
 | **Vaga** | Quantos pedidos de um perfil rodam ao mesmo tempo |

@@ -9,7 +9,7 @@ atualizado: 2026-12-26
 - **Repositório:** <https://github.com/mlgrupo/claude-server>
 - **Visibilidade:** público
 - **Branch principal:** `main`, sem proteção
-- **CI:** não há
+- **CI:** GitHub Actions em Linux, com tipos e testes, em todo pull request e na `main` (`.github/workflows/ci.yml`). O deploy só espera por ela se *Wait for CI* estiver ligado no Railway
 - **Autores nos commits:** `jsKahne`, `Reconecta` e `Habblaud Agent`
 
 > **Todo push na `main` vai para produção.** O Railway constrói e reinicia o servidor na hora. Não existe ambiente de homologação.
@@ -30,6 +30,7 @@ Mensagens em português, com prefixo: `feat:`, `fix:`, `docs:`, `test:`. O corpo
 |---|---|
 | `main` | Produção |
 | `docs/cerebro` | Onde este cérebro nasceu |
+| `feat/autonomia` | Autonomia, vigia, rotinas e o Estagiário que assume pedidos. Contém o `docs/cerebro` |
 | `equipe-kanban`, `estagiario-slack` | Já entraram na `main`. Podem ser apagados |
 
 Nos repositórios dos **projetos** cadastrados, a equipe de agentes cria branches `os-devs/<nº>-<título>`. Os mais antigos começam com `habblaud/`.
