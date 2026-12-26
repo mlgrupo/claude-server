@@ -88,7 +88,7 @@ export function lerEnvio(janela: { state?: { values?: Valores } }, projetos: str
 // Em que pé está
 // ---------------------------------------------------------------------------
 
-export type Situacao = 'recebido' | 'fila' | 'analise' | 'esperando' | 'desenvolvimento' | 'teste' | 'aprovacao' | 'pronto' | 'parado' | 'falhou';
+export type Situacao = 'recebido' | 'fila' | 'analise' | 'esperando' | 'desenvolvimento' | 'teste' | 'aprovacao' | 'publicado' | 'pronto' | 'parado' | 'falhou';
 
 const SITUACOES: Record<Situacao, { emoji: string; nome: string; detalhe: string }> = {
   recebido: { emoji: ':inbox_tray:', nome: 'Recebido', detalhe: 'Estou registrando o pedido.' },
@@ -98,6 +98,7 @@ const SITUACOES: Record<Situacao, { emoji: string; nome: string; detalhe: string
   desenvolvimento: { emoji: ':hammer_and_wrench:', nome: 'Em desenvolvimento', detalhe: 'O time está fazendo.' },
   teste: { emoji: ':test_tube:', nome: 'Em teste', detalhe: 'Está pronto e sendo conferido.' },
   aprovacao: { emoji: ':eyes:', nome: 'Em revisão final', detalhe: 'Passou nos testes e espera a aprovação para ir para o ar.' },
+  publicado: { emoji: ':rocket:', nome: 'Publicado', detalhe: 'Foi para o ar. Estou conferindo se ficou tudo certo.' },
   pronto: { emoji: ':white_check_mark:', nome: 'Pronto', detalhe: 'Já está valendo. Veja na conversa o que mudou.' },
   parado: { emoji: ':double_vertical_bar:', nome: 'Parado', detalhe: 'O trabalho parou e o time está olhando.' },
   falhou: { emoji: ':warning:', nome: 'Não consegui registrar', detalhe: 'Avise o time de tecnologia.' },
@@ -109,7 +110,7 @@ export function situacaoDoCard(card: { coluna: string; estado: string } | undefi
   if (!card) return 'fila';
   if (card.estado === 'esperando') return 'esperando';
   if (card.estado === 'erro') return 'parado';
-  const porColuna: Record<string, Situacao> = { backlog: 'fila', orquestrador: 'analise', desenvolvimento: 'desenvolvimento', testes: 'teste', aprovacao: 'aprovacao', concluido: 'aprovacao' };
+  const porColuna: Record<string, Situacao> = { backlog: 'fila', orquestrador: 'analise', desenvolvimento: 'desenvolvimento', testes: 'teste', aprovacao: 'aprovacao', concluido: 'publicado' };
   return porColuna[card.coluna] ?? 'fila';
 }
 

@@ -44,7 +44,9 @@ import {
   iniciarEscritorio,
   pararEscritorio,
 } from './escritorio.js';
+import { iniciarBackup } from './backup.js';
 import { equipeOcupada, iniciarEquipe, pararEquipe } from './equipe/fluxo.js';
+import { iniciarRotinas, pararRotinas } from './equipe/rotinas.js';
 import { rotaDoWebhookDeEntrada, rotaDosPrintsAssinados, rotasDaEquipe } from './equipe/rotas.js';
 import {
   decidirTicket,
@@ -100,6 +102,8 @@ async function main(): Promise<void> {
   iniciarLimpezaDosAgentes();
   await iniciarEscritorio();
   await iniciarEquipe();
+  await iniciarRotinas();
+  iniciarBackup();
   iniciarEstagiario();
 
   const app = express();
@@ -429,6 +433,7 @@ async function main(): Promise<void> {
     console.log(`[${signal}] encerrando — interrompendo tarefas em andamento`);
     abortAll();
     pararTodosOsAgentes();
+    pararRotinas();
     void pararEquipe();
     pararEscritorio();
     closeAllTerminals();

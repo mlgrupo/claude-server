@@ -3,6 +3,8 @@
 // (src/tickets.ts), e também pelo formulário (/ticket, atalho ou aba Início).
 // Em todo lugar, conversa com a equipe sobre as tarefas da Esteira do HofOS e
 // sobre como o sistema funciona (pelas notas do cérebro), em linguagem simples.
+// Marcado num pedido, ele assume: abre o card, toca e chama para revisar. Marcado
+// para pesquisar, levanta tudo no HofOS e manda um relatório em HTML na conversa.
 // Quando não entende o que a pessoa quer, pergunta antes de seguir.
 //
 // Quem escreve para ele é a empresa inteira, então ele não usa o agente do chat
@@ -17,9 +19,12 @@ import type { Request, Response } from 'express';
 import { ErroDeAgente } from './agentes.js';
 import { buscarNoCerebro } from './cerebro.js';
 import { config } from './config.js';
-import { listarProjetos } from './equipe/loja.js';
+import { gravar, listarProjetos } from './equipe/loja.js';
+import { resumoDaSemana } from './equipe/rotinas.js';
 import { ABRIR_TICKET, JANELA_DO_TICKET, inicio, janelaDoTicket, lerEnvio } from './formulario.js';
 import { perguntarAoModelo } from './modelo.js';
+import { pesquisar } from './pesquisa.js';
+import { desenharRelatorio, nomeDoArquivo, type Relatorio } from './relatorio.js';
 import { quadroDoServidor } from './quadro.js';
 import { assinaturaValida, criarSlack, escreverTexto, lerTexto, type ArquivoDoSlack, type Slack } from './slack.js';
 import {
@@ -117,7 +122,7 @@ COMO FALAR
 - Ao falar de uma tarefa, diga o que é, em que pé está e quem cuida, com o código no fim entre parênteses, por exemplo (HOF-123).
 - Nunca use travessão (— ou –), nem hífen no lugar dele: use vírgula, ponto ou dois-pontos.
 - Varie o jeito de começar e de terminar. Se a conversa já tem respostas suas, não repita a mesma abertura nem o mesmo fecho.
-- Do tamanho que a pergunta pede. Conversa e pergunta simples: 1 a 3 linhas, como mensagem de colega. Explicar como algo funciona: até uns 8 linhas, em passos ou tópicos curtos. Havendo muitas tarefas, diga quantas são, mostre só as 3 mais importantes (uma linha cada) e ofereça mostrar o resto.
+- Curto sempre: 1 ou 2 frases na maioria das vezes, como mensagem de colega. Explicar como algo funciona: até 5 linhas, em passos ou tópicos curtos. Diga o que importa e pare: nada de introdução, de repetir a pergunta nem de oferecer mais ajuda no fim. Havendo muitas tarefas, diga quantas são, mostre só as 3 mais importantes (uma linha cada) e ofereça mostrar o resto.
 - Formatação do Slack: *negrito* com um asterisco só e listas com "• ". Sem tabelas, sem títulos com # e sem links (o sistema coloca o link no código).
 
 O QUE CADA SITUAÇÃO QUER DIZER
@@ -129,6 +134,12 @@ VERDADE ACIMA DE TUDO
 - Para quantidades, use a "Contagem pronta"; não conte as linhas por conta própria.
 - Se não achar a tarefa, diga que não encontrou e peça outra palavra ou o código. Tarefas entregues há mais de uma semana só aparecem pelo código.
 - Se precisar do que está escrito dentro de uma tarefa para responder bem, coloque até ${MAX_DETALHES} códigos em "consultar": você recebe os detalhes e responde de novo. Deixe vazio quando já souber responder.
+
+O QUE A PESSOA QUER ("pedido")
+- "resposta": perguntou ou conversou. Você responde em "resposta". É o caso mais comum, e o certo na dúvida.
+- "trabalho": pede que você faça, conserte, crie ou mude algo no sistema, ou que cuide do problema de que a conversa trata ("vê isso", "resolve aí", "assume essa"). O sistema abre o card e você começa. Só quando estiver escrito que nesta conversa você pode assumir trabalho.
+- "pesquisa": pede para levantar tudo que existe no HofOS sobre uma pessoa, um cliente, uma clínica ou um assunto ("veja tudo que temos sobre fulana"). Escreva em "pesquisa" o pedido completo: de quem ou do que se trata e o que interessa, usando a conversa. O sistema pesquisa e manda um relatório. Só quando estiver escrito que nesta conversa você pode pesquisar.
+- Perguntar do andamento de uma tarefa, pedir explicação ou ajuda com um texto é "resposta".
 
 LIMITES
 - Nas respostas você só consulta: não muda nem conclui tarefas, e não promete que alguém vai fazer algo. ${
@@ -142,7 +153,8 @@ LIMITES
 
 FORMATO DA SAÍDA
 - "responder": false somente quando a mensagem claramente não é para você (pessoas conversando entre si); nesse caso deixe "resposta" vazia.
-- "resposta": o texto para o Slack.
+- "resposta": o texto para o Slack. Com "trabalho" ou "pesquisa", deixe vazia.
+- "pedido": "resposta", "trabalho" ou "pesquisa". "pesquisa" (o texto): vazio nos outros casos.
 - "consultar": códigos de tarefas que você precisa abrir, ou lista vazia.
 - "duvida": se você não tem certeza de que a resposta está certa, ou de que deveria responder (a informação não está nas tarefas, pedem opinião, decisão ou promessa de prazo, assunto delicado), diga o motivo em uma frase simples. Senão, vazio. Mesmo com dúvida, escreva em "resposta" o que você responderia.`;
 }
@@ -154,8 +166,10 @@ const ESQUEMA = {
     resposta: { type: 'string' },
     consultar: { type: 'array', items: { type: 'string' } },
     duvida: { type: 'string' },
+    pedido: { type: 'string', enum: ['resposta', 'trabalho', 'pesquisa'] },
+    pesquisa: { type: 'string' },
   },
-  required: ['responder', 'resposta', 'consultar', 'duvida'],
+  required: ['responder', 'resposta', 'consultar', 'duvida', 'pedido', 'pesquisa'],
   additionalProperties: false,
 };
 
@@ -167,6 +181,8 @@ export interface Pergunta {
   conversa?: string[];
   /** Tarefa de que a conversa trata (a thread de um ticket). */
   codigo?: string;
+  /** O que ele pode fazer nesta conversa, além de responder. */
+  pode?: { trabalho: boolean; pesquisa: boolean };
 }
 
 interface Saida {
@@ -174,7 +190,12 @@ interface Saida {
   resposta: string;
   consultar: string[];
   duvida?: string;
+  pedido?: 'resposta' | 'trabalho' | 'pesquisa';
+  pesquisa?: string;
 }
+
+/** O que fazer com uma mensagem. Resposta null: não era para ele. */
+export type Decisao = { tipo: 'resposta'; texto: string | null } | { tipo: 'trabalho' } | { tipo: 'pesquisa'; pedido: string };
 
 export type Pensar = (sistema: string, prompt: string) => Promise<Saida>;
 
@@ -186,6 +207,8 @@ export const pensarNoCodex: Pensar = async (sistema, prompt) => {
     resposta: s.resposta,
     consultar: Array.isArray(s.consultar) ? s.consultar.filter((c): c is string => typeof c === 'string') : [],
     duvida: typeof s.duvida === 'string' ? s.duvida : '',
+    pedido: s.pedido === 'trabalho' || s.pedido === 'pesquisa' ? s.pedido : 'resposta',
+    pesquisa: typeof s.pesquisa === 'string' ? s.pesquisa : '',
   };
 };
 
@@ -240,6 +263,7 @@ export function criarEstagiario(fonte: FonteDeTarefas, pensar: Pensar = pensarNo
           agora - mapa.atualizadoEm > 2 * MAPA_FRESCO_MS ? ' (o HofOS não respondeu agora: avise que a informação é desse horário)' : ''
         }.`,
         `Quem pergunta: ${p.nome}${pessoa ? `, que nas tarefas aparece como "${pessoa}"` : ' (não aparece como responsável em nenhuma tarefa do mapa)'}. "Minhas tarefas" são as dessa pessoa.`,
+        ...(p.pode ? [`Nesta conversa você ${p.pode.trabalho ? 'pode' : 'NÃO pode'} assumir trabalho e ${p.pode.pesquisa ? 'pode' : 'NÃO pode'} pesquisar.`] : []),
         ...(p.codigo ? [`Esta conversa é a thread do ticket ${p.codigo}.`] : []),
         ...(p.conversa?.length ? ['', '## Conversa até aqui', ...p.conversa] : []),
         '',
@@ -256,11 +280,19 @@ export function criarEstagiario(fonte: FonteDeTarefas, pensar: Pensar = pensarNo
     return { saida, links: new Map([...mapa.abertas, ...mapa.entregues].filter((t) => t.url).map((t) => [t.codigo, t.url])) };
   }
 
+  async function decidir(p: Pergunta): Promise<Decisao> {
+    const { saida, links } = await pensarNaResposta(p);
+    if (saida.responder && p.pode?.trabalho && saida.pedido === 'trabalho') return { tipo: 'trabalho' };
+    if (saida.responder && p.pode?.pesquisa && saida.pedido === 'pesquisa') return { tipo: 'pesquisa', pedido: saida.pesquisa?.trim() || p.texto };
+    return { tipo: 'resposta', texto: saida.responder && saida.resposta.trim() ? formatar(saida.resposta, links) : null };
+  }
+
   return {
+    decidir,
     /** Null: a mensagem não era para ele. */
     async responder(p: Pergunta): Promise<string | null> {
-      const { saida, links } = await pensarNaResposta(p);
-      return saida.responder && saida.resposta.trim() ? formatar(saida.resposta, links) : null;
+      const d = await decidir({ ...p, pode: undefined });
+      return d.tipo === 'resposta' ? d.texto : null;
     },
     /** A resposta ainda sem formato, com a dúvida dele: no canal de tickets, quem tem dúvida não responde. */
     async avaliar(p: Pergunta): Promise<{ resposta: string; duvida: string }> {
@@ -270,7 +302,102 @@ export function criarEstagiario(fonte: FonteDeTarefas, pensar: Pensar = pensarNo
   };
 }
 
-export type Estagiario = Pick<ReturnType<typeof criarEstagiario>, 'responder'>;
+export type Estagiario = Pick<ReturnType<typeof criarEstagiario>, 'responder'> & Partial<Pick<ReturnType<typeof criarEstagiario>, 'decidir'>>;
+
+// ---------------------------------------------------------------------------
+// Pesquisa no HofOS, a pedido de alguém no Slack
+// ---------------------------------------------------------------------------
+
+export interface PedidoDePesquisa {
+  canal: string;
+  thread?: string;
+  usuario?: string;
+  nome: string;
+  texto: string;
+  conversa?: string[];
+}
+
+interface PesquisaAberta extends PedidoDePesquisa {
+  tentativas: number;
+}
+
+export function criarPesquisador(
+  slack: Slack,
+  quem: 'time' | 'todos' | 'off' = config.estagiarioPesquisa,
+  time: () => Promise<{ pessoas: string[] } | undefined> = grupoDoTime(slack),
+  fazer: (p: { pedido: string; nome: string; conversa?: string[] }) => Promise<Relatorio> = pesquisar,
+  /** As pesquisas em andamento (o pedido, nunca o resultado), para um reinício não deixar ninguém esperando. */
+  arquivo?: string,
+) {
+  const pesquisando = new Set<string>();
+  const abertas = new Set<PesquisaAberta>();
+  const guardar = async () => {
+    if (arquivo) await gravar(arquivo, () => JSON.stringify([...abertas]), 0o600).catch((err: Error) => console.error('[estagiario] pesquisas em andamento:', err.message));
+  };
+  const marcaDe = (p: PedidoDePesquisa) => (p.usuario && /^[UW][A-Z0-9]{2,}$/.test(p.usuario) ? `<@${p.usuario}> ` : '');
+  const falarCom = (p: PedidoDePesquisa) => (t: string) => slack.responder(p.canal, `${marcaDe(p)}${t}`, p.thread);
+
+  async function fazerEEnviar(p: PesquisaAberta): Promise<void> {
+    abertas.add(p);
+    pesquisando.add(p.usuario ?? '');
+    await guardar();
+    try {
+      const r = await fazer({ pedido: p.texto, nome: p.nome, conversa: p.conversa });
+      // O arquivo só existe na conversa: não fica no servidor nem ganha link.
+      const html = Buffer.from(desenharRelatorio(r, p.nome), 'utf8');
+      const recado = formatar(r.mensagem.trim().slice(0, 400) || 'Aqui está o que encontrei.', new Map());
+      await slack.enviarArquivos(p.canal, p.thread, [{ nome: nomeDoArquivo(r.titulo), conteudo: html }], `${marcaDe(p)}${recado}`);
+    } catch (err) {
+      // O servidor vai cair: ao voltar, a pesquisa recomeça sozinha.
+      if (arquivo && err instanceof ErroDeAgente && err.codigo === 'desligando') return;
+      console.error('[estagiario] pesquisa:', (err as Error).message);
+      await falarCom(p)(err instanceof ErroDeAgente && err.status === 429 ? 'Tem muita coisa na fila agora. Me pede de novo daqui a uns minutos?' : 'Não consegui terminar a pesquisa. Tenta de novo daqui a pouco.').catch(() => undefined);
+    } finally {
+      pesquisando.delete(p.usuario ?? '');
+    }
+    abertas.delete(p);
+    await guardar();
+  }
+
+  async function atenderPesquisa(p: PedidoDePesquisa): Promise<void> {
+    const falar = falarCom(p);
+    const usuario = p.usuario ?? '';
+    if (quem === 'off') return void (await falar('As pesquisas no HofOS estão desligadas.'));
+    if (quem === 'time' && !(await time())?.pessoas.includes(usuario)) {
+      return void (await falar('A pesquisa traz dados de clientes, então só o time de desenvolvimento pode me pedir.'));
+    }
+    if (pesquisando.has(usuario)) return void (await falar('Ainda estou na sua pesquisa anterior. Termino ela e você me pede de novo?'));
+    pesquisando.add(usuario);
+    await falar('Vou pesquisar no HofOS. Leva alguns minutos e mando aqui.').catch((err: Error) => {
+      pesquisando.delete(usuario);
+      throw err;
+    });
+    await fazerEEnviar({ ...p, tentativas: 1 });
+  }
+
+  /** Ao subir: refaz o que o reinício interrompeu, uma vez só. */
+  async function retomar(): Promise<void> {
+    if (!arquivo) return;
+    const paradas = await fs.readFile(arquivo, 'utf8').then((s) => JSON.parse(s) as PesquisaAberta[], () => []);
+    // Todas de uma vez na lista: se cair de novo na primeira, as outras não se perdem.
+    for (const p of paradas) abertas.add(p);
+    for (const p of paradas) {
+      if (p.tentativas < 2) {
+        p.tentativas++;
+        await fazerEEnviar(p);
+        continue;
+      }
+      await falarCom(p)('Fui reiniciado no meio da sua pesquisa e não consegui terminar. Me pede de novo?').catch(() => undefined);
+      abertas.delete(p);
+      await guardar();
+    }
+  }
+
+  return Object.assign(atenderPesquisa, { retomar });
+}
+
+/** Quem aprova e pesquisa: o grupo ESTAGIARIO_TIME. Undefined sem o grupo, ou sem a permissão de ler. */
+const grupoDoTime = (slack: Slack) => async () => (config.estagiarioTime ? slack.grupo(config.estagiarioTime).catch(() => undefined) : undefined);
 
 // ---------------------------------------------------------------------------
 // Slack: quais mensagens são para ele
@@ -350,12 +477,15 @@ export function criarAtendimento(
     timeGrupo: config.estagiarioTimeGrupo,
   },
   tickets?: Tickets,
+  pesquisarPara?: (p: PedidoDePesquisa) => Promise<void>,
 ) {
   const canaisDeTickets = tickets ? (opcoes.canaisDeTickets ?? []) : [];
   // A mesma mensagem chega mais de uma vez: app_mention + message, e os reenvios do Slack.
   const vistas = memoria(HORA_MS);
   const threads = memoria(7 * 24 * HORA_MS);
   const porPessoa = new Map<string, number[]>();
+  // O app_mention não traz os arquivos; o message da mesma mensagem traz.
+  const arquivosDe = new Map<string, ArquivoDoSlack[]>();
 
   function passouDoLimite(usuario: string): boolean {
     const recentes = (porPessoa.get(usuario) ?? []).filter((t) => t > Date.now() - HORA_MS);
@@ -408,10 +538,11 @@ export function criarAtendimento(
       }
       const { mensagem, thread } = await montarMensagem(ev, eu, perfil.nome);
       const raiz = `${canal}:${thread}`;
-      if (thread && tickets.tem(raiz)) await tickets.completar(raiz, mensagem);
+      const mencionou = ev.text?.includes(`<@${eu}>`) === true;
+      if (thread && tickets.tem(raiz)) await tickets.completar(raiz, { ...mensagem, usuario, mencionou });
       // Ele tinha perguntado o que a pessoa queria: a resposta escrita vale como a escolha.
-      else if (thread && (await tickets.esclarecer(raiz, mensagem))) return;
-      else await tickets.abrir({ canal, thread, usuario, ...mensagem });
+      else if (thread && (await tickets.esclarecer(raiz, { ...mensagem, mencionou }))) return;
+      else await tickets.abrir({ canal, thread, usuario, ...mensagem, assumir: mencionou });
     } finally {
       await slack.reagir(canal, ts, false).catch(() => undefined);
     }
@@ -448,6 +579,7 @@ export function criarAtendimento(
       arquivos: [...mensagem.arquivos, ...anteriores.flatMap((m) => m.files ?? [])],
       // Falaram com ele ("@Estagiário registra isso pro @Gabriel"): vale como no canal de tickets.
       marcados: paraEle ? undefined : marcados.map((m) => lerTexto(m, nomes).replace(/^@/, '')),
+      assumir: paraEle,
     });
   }
 
@@ -471,6 +603,10 @@ export function criarAtendimento(
     if (!modo) return;
     const { channel: canal, ts, user: usuario, text: texto } = ev as Required<Pick<EventoDoSlack, 'channel' | 'ts' | 'user' | 'text'>>;
     const chave = `${canal}:${ts}`;
+    if (ev.files?.length) {
+      arquivosDe.set(chave, ev.files);
+      if (arquivosDe.size > 200) arquivosDe.delete(arquivosDe.keys().next().value as string);
+    }
     if (vistas.tem(chave)) return;
     vistas.guardar(chave);
 
@@ -494,14 +630,38 @@ export function criarAtendimento(
         const anteriores = ev.thread_ts || ev.channel_type === 'im' ? await slack.contexto(canal, ts, ev.thread_ts).catch(() => []) : [];
         const nomes = new Map([[eu, config.estagiarioNome], [usuario, perfil.nome]]);
         await nomesDe([texto, ...anteriores.flatMap((m) => [m.user ? `<@${m.user}>` : '', m.text ?? ''])], nomes);
-        const resposta = await estagiario.responder({
+        const conversa = anteriores.map((m) => `${nomes.get(m.user ?? '') ?? 'alguém'}: ${lerTexto(m.text ?? '', nomes).slice(0, 2_000)}`);
+        // Fora de uma marcação, só age se a mensagem responde a algo que ele acabou de perguntar.
+        const comigo = chamado || anteriores.at(-1)?.user === eu;
+        const pergunta: Pergunta = {
           texto: lerTexto(texto, nomes),
           nome: perfil.nome,
           email: perfil.email,
-          conversa: anteriores.map((m) => `${nomes.get(m.user ?? '') ?? 'alguém'}: ${lerTexto(m.text ?? '', nomes).slice(0, 1_000)}`),
-        });
+          conversa,
+          pode: { trabalho: comigo && Boolean(tickets) && ev.channel_type !== 'im', pesquisa: comigo && Boolean(pesquisarPara) },
+        };
+        const d: Decisao = estagiario.decidir ? await estagiario.decidir(pergunta) : { tipo: 'resposta', texto: await estagiario.responder(pergunta) };
+        if (d.tipo === 'trabalho' && tickets) {
+          vistas.guardar(`ticket:${canal}:${ts}`);
+          await tickets.abrir({
+            canal,
+            ts,
+            thread: ev.thread_ts && ev.thread_ts !== ts ? ev.thread_ts : undefined,
+            usuario,
+            nome: perfil.nome,
+            texto: pergunta.texto,
+            conversa,
+            // O print costuma estar numa mensagem anterior da conversa.
+            arquivos: [...(arquivosDe.get(chave) ?? []), ...anteriores.flatMap((m) => m.files ?? [])],
+            forcar: true,
+            assumir: true,
+          });
+          return;
+        }
+        if (d.tipo === 'pesquisa' && pesquisarPara) return await pesquisarPara({ canal, thread, usuario, nome: perfil.nome, texto: d.pedido, conversa });
+        const resposta = d.tipo === 'resposta' ? d.texto : null;
         if (resposta) await falar(resposta);
-        else if (chamado) await falar('Oi! Eu conheço as tarefas da equipe. Pode me perguntar, por exemplo: "o que está sendo feito hoje?" ou "em que pé está o checkout?"');
+        else if (chamado) await falar('Oi! Me conta o que você precisa: posso responder sobre as tarefas, pegar um pedido ou pesquisar no HofOS.');
         if ((resposta || chamado) && thread) threads.guardar(`${canal}:${thread}`);
       } finally {
         if (chamado) await slack.reagir(canal, ts, false).catch(() => undefined);
@@ -527,7 +687,7 @@ export function lerAgenda(raw: string | undefined): { canal: string; minutos: nu
 }
 
 /** Dia útil, a partir do horário e por até duas horas (um deploy na hora marcada não perde o resumo). */
-export function horaDoResumo(minutos: number, agora: number): boolean {
+export function horaDoResumo(minutos: number, agora: number, so?: 'Fri'): boolean {
   const [dia, hora, minuto] = ['weekday', 'hour', 'minute'].map(
     (campo) =>
       new Intl.DateTimeFormat('en-US', { timeZone: 'America/Sao_Paulo', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -535,28 +695,29 @@ export function horaDoResumo(minutos: number, agora: number): boolean {
         .find((p) => p.type === campo)?.value ?? '',
   );
   const atual = Number(hora) * 60 + Number(minuto);
-  return !['Sat', 'Sun'].includes(dia) && atual >= minutos && atual < minutos + 120;
+  return (so ? dia === so : !['Sat', 'Sun'].includes(dia)) && atual >= minutos && atual < minutos + 120;
 }
 
-function agendarResumo(agenda: { canal: string; minutos: number }, slack: Slack, estagiario: Estagiario): void {
-  const arquivo = path.join(config.appDir, 'estagiario-resumo.txt');
+/** `montar` vazio: não há o que contar hoje, e nada é postado. */
+function agendarResumo(agenda: { canal: string; minutos: number }, slack: Slack, nome: string, montar: () => Promise<string>, so?: 'Fri'): void {
+  const arquivo = path.join(config.appDir, `estagiario-${nome}.txt`);
   let ocupado = false;
   let esperarAte = 0;
   const conferir = async () => {
-    if (ocupado || Date.now() < esperarAte || !horaDoResumo(agenda.minutos, Date.now())) return;
+    if (ocupado || Date.now() < esperarAte || !horaDoResumo(agenda.minutos, Date.now(), so)) return;
     ocupado = true;
     try {
       const hoje = hojeEmSaoPaulo();
       if ((await fs.readFile(arquivo, 'utf8').catch(() => '')).trim() === hoje) return;
-      const texto = await estagiario.responder({ texto: PEDIDO_DO_RESUMO, nome: 'a equipe inteira' });
-      if (!texto) throw new Error('o resumo veio vazio');
+      const texto = await montar();
       // Marca antes de postar: na dúvida, melhor faltar um resumo do que sair repetido.
       await fs.writeFile(arquivo, hoje);
+      if (!texto) return;
       await slack.responder(agenda.canal, texto);
-      console.log(`[estagiario] resumo do dia postado em ${agenda.canal}`);
+      console.log(`[estagiario] ${nome} postado em ${agenda.canal}`);
     } catch (err) {
       esperarAte = Date.now() + 10 * 60_000;
-      console.error('[estagiario] resumo do dia falhou:', (err as Error).message);
+      console.error(`[estagiario] ${nome} falhou:`, (err as Error).message);
     } finally {
       ocupado = false;
     }
@@ -587,6 +748,9 @@ export function iniciarEstagiario(): void {
   }
   const slack = criarSlack(config.slackBotToken);
   const { hofosMcpUrl, hofosMcpToken } = config;
+  const time = grupoDoTime(slack);
+  const pesquisarPara = config.estagiarioPesquisa === 'off' ? undefined : criarPesquisador(slack, undefined, undefined, undefined, path.join(config.appDir, 'pesquisas.json'));
+  pesquisarPara?.retomar().catch((err: Error) => console.error('[estagiario] pesquisas interrompidas:', err.message));
   if (config.estagiarioTickets.length || config.estagiarioTime) {
     const aFonte = fonte;
     const quemResponde = estagiario;
@@ -603,14 +767,26 @@ export function iniciarEstagiario(): void {
       perguntar: (p) => quemResponde.avaliar(p),
       formatar: (texto) => formatar(texto, new Map()),
       canalDoFormulario: config.estagiarioTickets[0],
+      time,
+      projetos: () => listarProjetos().map(({ id, nome, descricao }) => ({ id, nome, descricao })),
+      pesquisar: pesquisarPara,
     });
     tickets.iniciar().catch((err: Error) => console.error('[tickets] não iniciou:', err.message));
   }
-  atender = criarAtendimento(slack, estagiario, undefined, tickets);
+  atender = criarAtendimento(slack, estagiario, undefined, tickets, pesquisarPara);
   noSlack = slack;
   const agenda = lerAgenda(config.estagiarioResumo);
-  if (agenda) agendarResumo(agenda, slack, estagiario);
+  const resumidor = estagiario;
+  const resumoDoDia = async () => {
+    const texto = await resumidor.responder({ texto: PEDIDO_DO_RESUMO, nome: 'a equipe inteira' });
+    if (!texto) throw new Error('o resumo veio vazio');
+    return texto;
+  };
+  if (agenda) agendarResumo(agenda, slack, 'resumo', resumoDoDia);
   else if (config.estagiarioResumo) console.warn('[estagiario] ESTAGIARIO_RESUMO inválido: use "<id do canal>@<HH:MM>".');
+  const semanal = lerAgenda(config.estagiarioResumoSemanal);
+  if (semanal) agendarResumo(semanal, slack, 'resumo-semanal', async () => formatar(resumoDaSemana(), new Map()), 'Fri');
+  else if (config.estagiarioResumoSemanal) console.warn('[estagiario] ESTAGIARIO_RESUMO_SEMANAL inválido: use "<id do canal>@<HH:MM>".');
   slack.identidade().then(
     () => console.log(`[estagiario] ${config.estagiarioNome} no Slack`),
     (err: Error) => console.error('[estagiario] o Slack recusou o token:', err.message),
@@ -778,7 +954,7 @@ export async function receberInteracaoDoSlack(req: Request, res: Response): Prom
       return;
     }
     res.status(200).send('');
-    if (i.type === 'block_actions' && acao?.value && (acao.block_id === 'intencao' || acao.block_id === 'pergunta')) void clicar(usuario, acao.block_id, acao.value);
+    if (i.type === 'block_actions' && acao?.value && ['intencao', 'pergunta', 'revisao'].includes(acao.block_id ?? '')) void clicar(usuario, acao.block_id as string, acao.value);
   } catch (err) {
     console.error('[estagiario] interação:', (err as Error).message);
     if (!res.headersSent) res.status(200).send('');
@@ -802,9 +978,10 @@ async function clicar(usuario: string, bloco: string, valor: string): Promise<vo
   try {
     const perfil = await (noSlack as Slack).perfil(usuario);
     if (!perfil.daEquipe) return;
-    const v = JSON.parse(valor) as { t?: string; a?: Acao; p?: string; i?: number };
+    const v = JSON.parse(valor) as { t?: string; a?: Acao; p?: string; i?: number; v?: string; r?: string };
     if (typeof v.t !== 'string') return;
     if (bloco === 'intencao' && v.a && ACOES.includes(v.a)) await (tickets as Tickets).intencao(v.t, v.a, perfil.nome);
+    if (bloco === 'revisao' && typeof v.v === 'string' && typeof v.r === 'string') await (tickets as Tickets).revisar(v.t, v.v, v.r, { id: usuario, nome: perfil.nome });
     if (bloco === 'pergunta' && typeof v.p === 'string' && Number.isInteger(v.i)) await (tickets as Tickets).escolher(v.t, v.p, v.i as number, perfil.nome);
   } catch (err) {
     console.error('[estagiario] clique:', (err as Error).message);

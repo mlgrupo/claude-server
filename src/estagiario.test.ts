@@ -260,6 +260,17 @@ test('abre a tarefa citada, faz no máximo uma rodada extra e põe o link', asyn
   assert.match(r as string, /\|HOF-1>\)\.$/);
 });
 
+test('decide entre responder, pegar o trabalho e pesquisar, só no que a conversa permite', async () => {
+  const prompts: string[] = [];
+  const com = (pedido: 'trabalho' | 'pesquisa', resposta = '') =>
+    criarEstagiario(fonteFalsa(mapa([])), async (_s, p) => (prompts.push(p), { responder: true, resposta, consultar: [], pedido, pesquisa: pedido === 'pesquisa' ? 'tudo sobre a Fulana' : '' }), 'Estagiário', async () => []);
+  const p = { texto: 'vê isso', nome: 'Ana' };
+  assert.deepEqual(await com('trabalho').decidir({ ...p, pode: { trabalho: true, pesquisa: true } }), { tipo: 'trabalho' });
+  assert.deepEqual(await com('pesquisa').decidir({ ...p, pode: { trabalho: true, pesquisa: true } }), { tipo: 'pesquisa', pedido: 'tudo sobre a Fulana' });
+  assert.deepEqual(await com('trabalho', 'Abre com /ticket.').decidir({ ...p, pode: { trabalho: false, pesquisa: false } }), { tipo: 'resposta', texto: 'Abre com /ticket.' });
+  assert.match(prompts[2], /NÃO pode assumir trabalho e NÃO pode pesquisar/);
+});
+
 test('mensagem que não é para ele fica sem resposta', async () => {
   const e = criarEstagiario(fonteFalsa(mapa([])), async () => ({ responder: false, resposta: '', consultar: ['HOF-1'] }));
   assert.equal(await e.responder({ texto: 'bom dia gente', nome: 'Ana' }), null);
@@ -288,6 +299,8 @@ test('resumo do dia: formato da agenda, dia útil e janela de duas horas', () =>
   assert.equal(em('2026-12-18T11:29:00-03:00'), true);
   assert.equal(em('2026-12-18T11:30:00-03:00'), false);
   assert.equal(em('2026-12-19T09:30:00-03:00'), false);
+  assert.equal(horaDoResumo(570, Date.parse('2026-12-18T09:30:00-03:00'), 'Fri'), true);
+  assert.equal(horaDoResumo(570, Date.parse('2026-12-17T09:30:00-03:00'), 'Fri'), false);
 });
 
 // ---- Fios de verdade: HTTP do MCP e da API do Slack ----

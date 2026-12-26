@@ -3,7 +3,8 @@
 // entregue nos últimos dias. É o que o estagiário do Slack sabe.
 //
 // Fala com o HofOS pelo MCP dele, com a chave do próprio estagiário. Mesmo que a
-// chave permita mais, daqui só saem as quatro chamadas de FERRAMENTAS.
+// chave permita mais, daqui só saem as chamadas de FERRAMENTAS. A pesquisa
+// (src/pesquisa.ts) lê mais coisas, e só lê.
 // =============================================================================
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -14,6 +15,7 @@ const FERRAMENTAS = {
   ver: 'ver_task_da_esteira',
   criar: 'criar_task_na_esteira',
   comentar: 'comentar_task',
+  erros: 'ultimos_erros_do_sistema',
 } as const;
 
 type Ferramenta = (typeof FERRAMENTAS)[keyof typeof FERRAMENTAS];
@@ -59,25 +61,37 @@ const CONTA_DE_SERVICO = 'admin@reconecta.com.br';
 // HofOS
 // ---------------------------------------------------------------------------
 
-/** Uma conexão por lote de consultas: abre, usa e fecha. */
-export async function comHofOS<T>(url: string, token: string, usar: (chamar: ChamarHofOS) => Promise<T>): Promise<T> {
+/** Uma conexão por lote de consultas: abre, usa e fecha. Quem usa o cliente direto decide o que pode chamar. */
+export async function comClienteDoHofOS<T>(url: string, token: string, usar: (cliente: Client) => Promise<T>): Promise<T> {
   const cliente = new Client({ name: 'os-devs-estagiario', version: '1.0.0' });
   const transporte = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
   try {
     await cliente.connect(transporte, { timeout: 20_000 });
-    return await usar(async (ferramenta, argumentos) => {
-      const r = await cliente.callTool({ name: ferramenta, arguments: argumentos }, undefined, { timeout: 30_000 });
-      const texto = (Array.isArray(r.content) ? (r.content as Array<{ type: string; text?: string }>) : [])
-        .map((b) => (b.type === 'text' ? (b.text ?? '') : ''))
-        .join('');
-      if (r.isError) throw new Error(`HofOS recusou ${ferramenta}: ${texto.slice(0, 300)}`);
-      return r.structuredContent ?? JSON.parse(texto);
-    });
+    return await usar(cliente);
   } finally {
     await cliente.close().catch(() => undefined);
   }
+}
+
+/** Uma chamada, com o texto da resposta e o conteúdo estruturado, se vier. */
+export async function chamarFerramenta(cliente: Client, ferramenta: string, argumentos: Record<string, unknown>): Promise<{ texto: string; dados: unknown }> {
+  const r = await cliente.callTool({ name: ferramenta, arguments: argumentos }, undefined, { timeout: 30_000 });
+  const texto = (Array.isArray(r.content) ? (r.content as Array<{ type: string; text?: string }>) : [])
+    .map((b) => (b.type === 'text' ? (b.text ?? '') : ''))
+    .join('');
+  if (r.isError) throw new Error(`HofOS recusou ${ferramenta}: ${texto.slice(0, 300)}`);
+  return { texto, dados: r.structuredContent };
+}
+
+export function comHofOS<T>(url: string, token: string, usar: (chamar: ChamarHofOS) => Promise<T>): Promise<T> {
+  return comClienteDoHofOS(url, token, (cliente) =>
+    usar(async (ferramenta, argumentos) => {
+      const { texto, dados } = await chamarFerramenta(cliente, ferramenta, argumentos);
+      return dados ?? JSON.parse(texto);
+    }),
+  );
 }
 
 function lerTarefa(v: unknown): Tarefa | undefined {

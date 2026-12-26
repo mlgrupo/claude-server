@@ -35,9 +35,13 @@ function pedido(): PedidoDeAgente {
 
 test('roteamento HofOS recusa pedido sem assinatura Codex', async () => {
   const anterior = process.env.CODEX_HOME;
+  const caminho = process.env.PATH;
   const pasta = await fs.mkdtemp(path.join(os.tmpdir(), 'os-devs-agentes-test-'));
   try {
     process.env.CODEX_HOME = pasta;
+    // O Codex conta como instalado mesmo onde não está, como na CI: o que falta aqui é a assinatura.
+    await fs.writeFile(path.join(pasta, 'codex'), '');
+    process.env.PATH = `${pasta}${path.delimiter}${caminho}`;
     await assert.rejects(executarAgente(pedido()), (err: unknown) => {
       assert(err instanceof ErroDeAgente);
       assert.equal(err.status, 503);
@@ -45,6 +49,7 @@ test('roteamento HofOS recusa pedido sem assinatura Codex', async () => {
       return true;
     });
   } finally {
+    process.env.PATH = caminho;
     if (anterior === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = anterior;
     await fs.rm(pasta, { recursive: true, force: true });

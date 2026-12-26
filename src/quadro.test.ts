@@ -41,7 +41,11 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   loja.comentar(card, { autor: 'Backend', papel: 'backend', tipo: 'pergunta', texto: 'Índice novo ou cache?', seguiuCom: 'índice', chave: 's1' });
   loja.comentar(card, { autor: 'Orquestrador', papel: 'orquestrador', tipo: 'pergunta', texto: 'Qual tela?', opcoes: ['A do dia', 'A do mês'], para: 'solicitante', chave: 'missao' });
   assert.deepEqual(quadro.perguntas(numero).map((p) => [p.texto, p.opcoes]), [['Qual tela?', ['A do dia', 'A do mês']]]);
-  assert.deepEqual(quadro.situacao(numero), { coluna: 'backlog', estado: 'parado' });
+  assert.deepEqual(quadro.situacao(numero), { coluna: 'backlog', estado: 'parado', motivo: undefined, desfeitos: 0, acompanha: false });
+  // Sem ambiente de teste, ele não começa: fica no Backlog, com o motivo.
+  assert.match(JSON.stringify(quadro.iniciar(numero)), /"ok":false.*ambiente/);
+  // Se alguém arrastar depois, quem pediu no Slack continua conferindo antes de publicar.
+  assert.deepEqual([card.coluna, card.pedeAprovacao], ['backlog', true]);
   // O que escreverem na thread é a resposta.
   await quadro.comentar(numero, { autor: 'Leidi', texto: 'a do mês', imagens: [] });
   assert.deepEqual([card.comentarios.at(-1)?.tipo, card.comentarios.at(-1)?.autor, quadro.perguntas(numero).length], ['resposta', 'Leidi', 0]);
@@ -60,6 +64,8 @@ test('o ticket vira um card parado no Backlog, com imagens, sem duplicar', async
   // Os prints da solução são os do Tester.
   loja.comentar(card, { autor: 'Tester 1', papel: 'tester', tipo: 'print', texto: 'filtro', prints: [await loja.guardarPrint(card, PNG, 'Filtro: por mês')] });
   assert.deepEqual((await quadro.prints(numero)).map((p) => [p.nome, p.conteudo.length]), [['Filtro por mês.png', PNG.length]]);
+  card.mudouTela = false;
+  assert.deepEqual(await quadro.prints(numero), [], 'a tela não mudou: nada a mostrar');
   loja.apagarCard(card);
   assert.equal(quadro.concluido(numero), undefined);
   assert.equal(quadro.situacao(numero), undefined);

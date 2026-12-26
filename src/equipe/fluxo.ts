@@ -8,6 +8,12 @@
 // Aprovou, publicou: o card só chega em Concluído depois que o código entrou na
 // branch principal. Se uma trava do repositório barrar, ele volta para os devs.
 //
+// Publicou, confere: por alguns minutos o sistema olha se algo quebrou (vigia.ts). Se
+// quebrou e o projeto tem endereço de saúde, desfaz sozinho e devolve aos devs.
+//
+// Num projeto com autonomia, card novo sai do Backlog sozinho e, no nível 2, o que é
+// pequeno e de risco baixo é publicado sem esperar ninguém (autonomia.ts).
+//
 // Pergunta não para o card: a equipe diz com o que vai seguir e continua. A resposta
 // entra na etapa que perguntou; se ela já passou, o Orquestrador confere o que muda.
 //
@@ -18,6 +24,7 @@
 import crypto from 'node:crypto';
 import { painelDosAgentes } from '../agentes.js';
 import { config } from '../config.js';
+import { porqueNaoPublicaSozinho } from './autonomia.js';
 import { claudeLogado } from '../contas.js';
 import { cabeMaisUm } from '../limites.js';
 import { executarAgenteDaEquipe, limparTemporarios, printDisponivel, type FimDaExecucao } from './executor.js';
@@ -55,7 +62,22 @@ import {
   type AnexoDoCard,
   type Membro,
 } from './papeis.js';
-import { aPublicar, apagarPastaDoProjeto, atualizarBases, levarParaPrincipal, limparPasta, pastaDoCard, prepararPasta, PublicacaoRecusada, publicar, RecusaDoRepositorio } from './repos.js';
+import {
+  aPublicar,
+  apagarPastaDoProjeto,
+  atualizarBases,
+  daParaDesfazer,
+  desfazerNaPrincipal,
+  levarParaPrincipal,
+  limparPasta,
+  mexeuNoBanco,
+  pastaDoCard,
+  prepararPasta,
+  PublicacaoRecusada,
+  publicar,
+  RecusaDoRepositorio,
+  tamanhoDaMudanca,
+} from './repos.js';
 import {
   ErroDaEquipe,
   NOME_DA_COLUNA,
@@ -71,6 +93,7 @@ import {
   type Projeto,
   type Subtarefa,
 } from './tipos.js';
+import { comecarVigia, estaNoAr, olhar } from './vigia.js';
 import { iniciarWebhooks, pararWebhooks } from './webhooks.js';
 
 const MAX_REINICIOS = 3;
@@ -147,6 +170,7 @@ const terminos = new Map<string, Promise<void>>();
 let desligando = false;
 let ligada = false;
 let relogio: NodeJS.Timeout | undefined;
+let relogioDaVigia: NodeJS.Timeout | undefined;
 let executar = executarAgenteDaEquipe;
 
 /** Os testes trocam o Claude por um agente de mentira. */
@@ -386,7 +410,7 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
   if (r.tipo === 'missao') {
     const ajuste = Boolean(card.missao);
     delete card.conferencia;
-    card.missao = { resumo: r.resumo, analise: r.analise, criterios: r.criterios, planoDeTeste: r.planoDeTeste };
+    card.missao = { resumo: r.resumo, analise: r.analise, criterios: r.criterios, planoDeTeste: r.planoDeTeste, risco: r.risco, motivoDoRisco: r.motivoDoRisco };
     delete card.criterios;
     const novas = novasSubtarefas(card, ajuste ? 2 : 1, r.subtarefas);
     // Num ajuste, o que tinha ficado por fazer da missão antiga sai: a nova já conta com isso.
@@ -397,13 +421,17 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
     card.subtarefas.push(...novas);
     card.rodada = 1;
     delete card.recusas;
+    // Ninguém mandou começar, e um engano aqui sairia caro: alguém lê a missão antes de a equipe mexer.
+    const confirmar = card.sozinho && r.risco === 'alto';
+    const porque = `Risco alto${r.motivoDoRisco ? `: ${r.motivoDoRisco}` : ''}. Leia a missão e, se estiver certa, clique em Pode seguir.`;
     comentar(
       card,
       { ...quem, tipo: 'missao', texto: r.resumo },
       { evento: 'card.missao', dados: { missao: card.missao, subtarefas: novas.map(({ id, papel, titulo }) => ({ id, papel, titulo })) } },
       ...mudarColuna(card, 'desenvolvimento'),
-      ...mudarEstado(card, 'fila'),
+      ...(confirmar ? mudarEstado(card, 'parado', porque) : mudarEstado(card, 'fila')),
     );
+    if (confirmar) comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: porque });
     return;
   }
   if (r.tipo === 'tarefa') {
@@ -422,6 +450,7 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
   }
   if (r.tipo === 'veredito') {
     card.criterios = r.criterios;
+    card.mudouTela = r.mudouTela ?? false;
     const veredito: Mudanca = { evento: 'card.veredito', dados: { aprovado: r.aprovado, rodada: card.rodada, resumo: r.resumo, criterios: r.criterios, problemas: r.problemas } };
     if (!r.aprovado) {
       const texto = `**Devolvido para os devs**\n\n${r.resumo}\n\n${r.problemas.map((p) => `- **${p.titulo}** (${p.papel}): ${p.descricao}`).join('\n')}`;
@@ -446,6 +475,7 @@ async function aplicar(card: Card, projeto: Projeto, t: Trabalho, membro: Membro
       ...(segue ? [...mudarColuna(card, entrega.repos.length && !aPublicar(card).length ? 'concluido' : 'aprovacao'), ...mudarEstado(card, 'parado')] : []),
     );
     if (card.coluna === 'concluido') await concluir(card);
+    else if (segue) await publicarSozinho(card, projeto);
     return;
   }
   await escreverMemoria(projeto, 'mapa', r.mapa);
@@ -508,6 +538,38 @@ function devolverRecusas(card: Card, recusas: RecusaDoRepositorio[]): void {
 // Aprovado: o código entra na branch principal
 // ---------------------------------------------------------------------------
 
+/** Outro card do mesmo projeto está entrando no ar, ou ainda sendo conferido. */
+const outraPublicacao = (card: Card): boolean =>
+  listarCards().some((c) => c.id !== card.id && c.projetoId === card.projetoId && (publicacoes.has(c.id) || ['olhando', 'problema', 'desfazendo'].includes(c.vigia?.situacao ?? '')));
+
+/** O card foi para o disco: um reinício a partir daqui sabe onde parou. */
+async function guardarNoDisco(card: Card): Promise<void> {
+  salvarCard(card);
+  await esperarGravacoes();
+}
+
+/** Nível 2 de autonomia: o que é pequeno e de risco baixo não espera ninguém. O resto diz por que esperou. */
+async function publicarSozinho(card: Card, projeto: Projeto): Promise<void> {
+  if (projeto.autonomia !== 2 || !aPublicar(card).length) return;
+  try {
+    let espera = porqueNaoPublicaSozinho(card, projeto, await tamanhoDaMudanca(projeto, card), perguntasAbertas(card).length);
+    if (!espera && !(await estaNoAr(projeto))) espera = 'o sistema não está respondendo agora';
+    // Enquanto media, alguém pode ter mexido no card.
+    if (card.coluna !== 'aprovacao' || card.estado !== 'parado') return;
+    if (!espera && outraPublicacao(card)) {
+      if (!card.esperaVez) comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: 'Posso publicar sem esperar aprovação, mas outro card acabou de ser publicado. Publico assim que terminar de conferir aquele.' });
+      card.esperaVez = true;
+      salvarCard(card);
+      return;
+    }
+    delete card.esperaVez;
+    comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: espera ? `Espero a sua aprovação: ${espera}.` : 'Mudança pequena e de risco baixo: publiquei sem esperar aprovação, como este projeto permite.' });
+    if (!espera) publicarAprovado(card);
+  } catch (err) {
+    console.error(`[equipe] card #${card.numero} fica para a aprovação de uma pessoa:`, (err as Error).message);
+  }
+}
+
 /** Só vai para a branch principal o que o Tester aprovou. */
 const testado = (card: Card) => Boolean(card.criterios?.length) && card.criterios!.every((c) => c.ok) && card.subtarefas.every((s) => s.status === 'feita');
 
@@ -519,9 +581,16 @@ export function publicarAprovado(card: Card): void {
   const projeto = obterProjeto(card.projetoId);
   const controle = new AbortController();
   publicacoes.set(card.id, controle);
+  delete card.esperaVez;
   salvarCard(card, ...mudarColuna(card, 'aprovacao'), ...mudarEstado(card, 'rodando'));
-  const fim = levarParaPrincipal(projeto, card, controle.signal)
+  let estava = true;
+  const fim = estaNoAr(projeto)
+    .then((ok) => {
+      estava = ok;
+      return levarParaPrincipal(projeto, card, controle.signal, () => guardarNoDisco(card));
+    })
     .then(() => {
+      card.vigia = comecarVigia(card, projeto, !estava);
       for (const p of perguntasAbertas(card)) delete p.aberta;
       comentar(
         card,
@@ -530,7 +599,7 @@ export function publicarAprovado(card: Card): void {
         ...mudarColuna(card, 'concluido'),
         ...mudarEstado(card, 'parado'),
       );
-      void concluir(card);
+      fechar(card);
     })
     .catch((err: Error) => {
       // O servidor vai cair: quando ele voltar, a publicação recomeça de onde parou.
@@ -554,9 +623,128 @@ export function publicarAprovado(card: Card): void {
   terminos.set(card.id, fim);
 }
 
+// ---------------------------------------------------------------------------
+// Publicado: quebrou alguma coisa?
+// ---------------------------------------------------------------------------
+
+/** Na segunda vez que o mesmo card quebra a produção, insistir sozinho não vai resolver. */
+const MAX_DESFEITOS = 2;
+let vigiando = false;
+
+/** Olha cada card publicado há pouco. O fluxo chama sozinho; os testes, na hora que querem. */
+export async function vigiar(agora = Date.now()): Promise<void> {
+  if (vigiando || desligando) return;
+  vigiando = true;
+  try {
+    for (const card of listarCards()) {
+      if (card.vigia?.situacao !== 'olhando' || publicacoes.has(card.id)) continue;
+      const projeto = listarProjetos().find((p) => p.id === card.projetoId);
+      if (!projeto) continue;
+      const v = await olhar(card, projeto, agora);
+      // Enquanto olhava, alguém pode ter tirado o card daqui.
+      if (card.vigia?.situacao !== 'olhando' || desligando) continue;
+      card.vigia = v;
+      if (v.situacao === 'problema') await quebrou(card, projeto);
+      else if (v.situacao !== 'olhando') salvarCard(card, { evento: 'card.vigia', dados: { vigia: v } });
+      else salvarCard(card);
+    }
+    for (const card of listarCards()) {
+      if (!card.esperaVez || outraPublicacao(card)) continue;
+      const projeto = listarProjetos().find((p) => p.id === card.projetoId);
+      if (projeto && card.coluna === 'aprovacao' && card.estado === 'parado') await publicarSozinho(card, projeto);
+      else delete card.esperaVez;
+      salvarCard(card);
+    }
+  } catch (err) {
+    console.error('[equipe] conferência depois de publicar:', (err as Error).message);
+  } finally {
+    vigiando = false;
+  }
+}
+
+async function quebrou(card: Card, projeto: Projeto): Promise<void> {
+  const detalhe = card.vigia!.detalhe ?? 'Algo falhou depois da publicação.';
+  const naoDesfaz = !projeto.saude
+    ? 'este projeto não tem endereço de saúde cadastrado, então não desfiz sozinho'
+    : daParaDesfazer(card).length !== (card.entrega?.repos ?? []).filter((r) => r.principal && !r.antiga).length
+      ? 'parte do código entrou por fora do sistema, então não desfiz sozinho'
+      : outraPublicacao(card)
+        ? 'outro card deste projeto foi publicado quase junto, e não sei qual dos dois quebrou, então não desfiz sozinho'
+      : (await mexeuNoBanco(projeto, card).catch(() => true))
+        ? 'a mudança mexe no banco de dados, e voltar o código não volta os dados, então não desfiz sozinho'
+        : undefined;
+  if (naoDesfaz) {
+    const motivo = `${detalhe} Confira: ${naoDesfaz}. Use Desfazer publicação se quiser voltar.`;
+    comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: motivo }, { evento: 'card.vigia', dados: { vigia: card.vigia } }, ...mudarEstado(card, 'erro', motivo));
+    return;
+  }
+  desfazerPublicacao(card, detalhe);
+}
+
+/** Uma pessoa olhou e está tudo certo: o aviso sai. */
+export function aceitarPublicacao(card: Card): void {
+  if (card.vigia?.situacao !== 'problema') throw new ErroDaEquipe(409, 'não há problema aberto na publicação deste card');
+  card.vigia = { ...card.vigia, situacao: 'ok' };
+  comentar(card, { autor: 'Você', tipo: 'sistema', texto: 'Conferiu a publicação: está tudo certo.' }, { evento: 'card.vigia', dados: { vigia: card.vigia } }, ...mudarEstado(card, 'parado'));
+}
+
+/** Tira o card da branch principal e devolve para os devs. Pelo sistema, quando quebrou, ou por uma pessoa. */
+export function desfazerPublicacao(card: Card, motivo: string, autor = 'Sistema'): void {
+  if (publicacoes.has(card.id)) throw new ErroDaEquipe(409, 'este card está sendo publicado agora. Espere terminar');
+  // Retomando depois de um reinício, pode ser que todos os repositórios já tenham voltado.
+  const retomando = card.vigia?.situacao === 'desfazendo';
+  if (card.coluna !== 'concluido' || (!retomando && !daParaDesfazer(card).length)) throw new ErroDaEquipe(409, 'só dá para desfazer o que o sistema publicou');
+  const projeto = obterProjeto(card.projetoId);
+  const publicados = (card.entrega?.repos ?? []).filter((r) => !r.antiga && r.commits && (r.antes || !r.principal)).map((r) => r.nome);
+  const controle = new AbortController();
+  publicacoes.set(card.id, controle);
+  card.vigia = { desde: new Date().toISOString(), falhas: 0, ...card.vigia, situacao: 'desfazendo', detalhe: motivo };
+  salvarCard(card, { evento: 'card.vigia', dados: { vigia: card.vigia } }, ...mudarEstado(card, 'rodando'));
+  const fim = (fechamentos.get(card.id) ?? Promise.resolve())
+    .then(() => desfazerNaPrincipal(projeto, card, motivo, controle.signal, () => guardarNoDisco(card)))
+    .then(async () => {
+      card.vigia = { ...card.vigia!, situacao: 'desfeito' };
+      card.desfeitos = (card.desfeitos ?? 0) + 1;
+      card.rodada = 1;
+      delete card.recusas;
+      card.retomadas = {};
+      delete card.criterios;
+      const problemas = publicados.map((repo) => ({
+        papel: [...card.subtarefas].reverse().find((s) => s.repos.includes(repo))?.papel ?? ('backend' as const),
+        titulo: `Consertar o que quebrou em produção (${repo})`,
+        descricao: `Este card foi publicado e a publicação foi desfeita: ${motivo}\n\nO trabalho continua inteiro na branch do card. Descubra a causa antes de mexer: compare o ambiente de produção com o de teste (variáveis, build, versão, dados que já existem) e leia o log do deploy, se tiver acesso. Conserte, crie um teste que teria pego a falha e explique a causa no resumo. Se a causa não for deste card, diga isso com clareza.`,
+        repos: [repo],
+      }));
+      devolver(
+        card,
+        { autor, tipo: 'sistema', texto: `**Publicação desfeita**\n\n${motivo}\n\nO código voltou ao que era antes, e a equipe vai consertar.` },
+        problemas,
+        card.desfeitos >= MAX_DESFEITOS && `A publicação deste card já foi desfeita ${card.desfeitos} vezes`,
+        { evento: 'card.vigia', dados: { vigia: card.vigia } },
+        { evento: 'card.entrega', dados: { entrega: card.entrega } },
+      );
+      await registrarEntrega(projeto, card.numero, `${card.titulo} (desfeito)`, motivo).catch((err: Error) => console.error('[equipe] memória:', err.message));
+    })
+    .catch((err: Error) => {
+      // O servidor vai cair: quando voltar, recomeça de onde parou.
+      if (desligando) return;
+      console.error(`[equipe] desfazer o card #${card.numero}:`, err);
+      card.vigia = { ...card.vigia!, situacao: 'problema' };
+      const texto = mascarar(card.projetoId, `${motivo} Tentei desfazer a publicação e não consegui: ${err.message}`).slice(0, 1_000);
+      comentar(card, { autor: 'Sistema', tipo: 'sistema', texto }, { evento: 'card.vigia', dados: { vigia: card.vigia } }, ...mudarEstado(card, 'erro', texto));
+    })
+    .finally(() => {
+      publicacoes.delete(card.id);
+      terminos.delete(card.id);
+      avisarQuadro();
+      despachar();
+    });
+  terminos.set(card.id, fim);
+}
+
 function textoDaPublicacao(card: Card): string {
   return card.entrega!.repos
-    .filter((r) => r.principal)
+    .filter((r) => r.principal && !r.antiga)
     .map((r) => `- **${r.nome}**: ${r.commits} ${r.commits === 1 ? 'commit' : 'commits'} na \`${r.alvo}\` (\`${r.principal!.slice(0, 9)}\`)`)
     .join('\n')
     .replace(/^/, '**Aprovado e publicado**\n\n');
@@ -611,6 +799,23 @@ function interromper(card: Card, motivo: 'parada' | 'resposta' = 'parada', chave
   for (const s of card.subtarefas) if (s.status === 'rodando' && (!chaves || chaves.includes(s.id))) s.status = 'pendente';
 }
 
+/** Projeto com autonomia: o card novo que ninguém tocou sai do Backlog sozinho. */
+export function comecarSozinhos(agora = Date.now()): void {
+  for (const card of listarCards()) {
+    if (!card.iniciarEm || Date.parse(card.iniciarEm) > agora) continue;
+    const projeto = listarProjetos().find((p) => p.id === card.projetoId);
+    if (card.coluna !== 'backlog' || !projeto?.autonomia) {
+      delete card.iniciarEm;
+      salvarCard(card);
+      continue;
+    }
+    // O ambiente ainda não ficou pronto: tenta de novo na próxima volta.
+    if (!['pronto', 'parcial'].includes(projeto.ambiente.status)) continue;
+    card.sozinho = true;
+    moverCard(card, 'orquestrador');
+  }
+}
+
 export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
   if (coluna === card.coluna) {
     if (ordem !== undefined) {
@@ -658,8 +863,11 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
     throw new ErroDaEquipe(409, 'a equipe está trabalhando neste card. Pare antes de concluir');
   }
   if (coluna === 'backlog') interromper(card);
-  // Quem moveu decidiu o rumo: não há mais resposta para conferir.
+  // Quem moveu decidiu o rumo: não há mais resposta para conferir, nem hora para começar sozinho.
   delete card.conferencia;
+  if (!card.iniciarEm) delete card.sozinho;
+  delete card.iniciarEm;
+  if (card.vigia && coluna !== 'concluido') delete card.vigia;
   if (coluna === 'concluido') for (const p of perguntasAbertas(card)) delete p.aberta;
   const mudancas = [...mudarColuna(card, coluna), ...mudarEstado(card, estado)];
   if (ordem !== undefined) card.ordem = ordem;
@@ -667,8 +875,15 @@ export function moverCard(card: Card, coluna: Coluna, ordem?: number): void {
   if (coluna === 'concluido' && card.subtarefas.some((s) => s.status === 'feita') && (!card.entrega || aPublicar(card).length)) {
     comentar(card, { autor: 'Sistema', tipo: 'sistema', texto: 'Concluído sem publicar: o código deste card não entrou na branch principal.' });
   }
-  if (coluna === 'concluido') void concluir(card);
+  if (coluna === 'concluido') fechar(card);
   despachar();
+}
+
+/** O fechamento apaga a pasta do card. Quem for usá-la de novo espera ele terminar. */
+const fechamentos = new Map<string, Promise<void>>();
+function fechar(card: Card): void {
+  const fim = concluir(card).finally(() => fechamentos.get(card.id) === fim && fechamentos.delete(card.id));
+  fechamentos.set(card.id, fim);
 }
 
 async function concluir(card: Card): Promise<void> {
@@ -838,6 +1053,10 @@ function resumoDoCard(c: Card) {
     comentarios: c.comentarios.length,
     prints: c.comentarios.reduce((n, x) => n + (x.prints?.length ?? 0), 0),
     ultimoPrint: comPrint?.prints?.at(-1)?.arquivo ?? null,
+    risco: c.missao?.risco ?? null,
+    vigia: c.vigia ? { situacao: c.vigia.situacao, detalhe: c.vigia.detalhe ?? null } : null,
+    comecaSozinho: Boolean(c.iniciarEm),
+    rotina: c.rotina ?? null,
     aPublicar: aPublicar(c).map(({ nome, alvo }) => ({ nome, alvo: alvo ?? 'main' })),
   };
 }
@@ -880,10 +1099,24 @@ export async function iniciarEquipe(): Promise<void> {
   retomarInterrompidos();
   soltarQuemEsperava();
   ligada = true;
-  relogio = setInterval(despachar, 15_000);
+  relogio = setInterval(() => {
+    comecarSozinhos();
+    despachar();
+  }, 15_000);
   relogio.unref();
+  relogioDaVigia = setInterval(() => void vigiar(), 30_000);
+  relogioDaVigia.unref();
   // Aprovados que o servidor deixou no meio do caminho: publicar de novo não repete o que já entrou.
   for (const card of listarCards()) {
+    if (card.vigia?.situacao === 'desfazendo') {
+      const { detalhe } = card.vigia;
+      try {
+        desfazerPublicacao(card, detalhe ?? 'Algo falhou depois da publicação.');
+      } catch (err) {
+        salvarCard(card, ...mudarEstado(card, 'erro', (err as Error).message));
+      }
+      continue;
+    }
     if (card.coluna !== 'aprovacao' || card.estado !== 'rodando') continue;
     try {
       publicarAprovado(card);
@@ -897,7 +1130,7 @@ export async function iniciarEquipe(): Promise<void> {
 /** O servidor caiu ou fez deploy no meio: o que estava rodando volta para a fila. */
 function retomarInterrompidos(): void {
   for (const card of listarCards()) {
-    if (card.coluna === 'aprovacao') continue; // era uma publicação: quem retoma é o iniciarEquipe
+    if (card.coluna === 'aprovacao' || card.vigia?.situacao === 'desfazendo') continue; // era uma publicação (ou a volta dela): quem retoma é o iniciarEquipe
     const presas = card.execucoes.filter((e) => e.status === 'rodando' || (e.status === 'interrompida' && card.estado === 'rodando' && e === card.execucoes.at(-1)));
     if (!presas.length && card.estado !== 'rodando') continue;
     let demais = false;
@@ -933,6 +1166,7 @@ export async function pararEquipe(): Promise<void> {
   desligando = true;
   ligada = false;
   clearInterval(relogio);
+  clearInterval(relogioDaVigia);
   for (const a of andamento.values()) {
     a.interrompido ??= 'desligando';
     a.abort.abort();
